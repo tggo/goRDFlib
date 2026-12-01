@@ -2,7 +2,6 @@ package shacl
 
 import (
 	"context"
-	"errors"
 	"fmt"
 )
 
@@ -25,7 +24,7 @@ func prepareAdvanced(goctx context.Context, dataGraph, shapesGraph *Graph, cfg *
 		return nil, dataGraph, nil
 	}
 	ctx.ctx = goctx
-	cfg.report(ctx.loadErr)
+	cfg.reportAll(ctx.loadErrs)
 
 	if !hasRules(shapesGraph) {
 		return ctx, dataGraph, nil
@@ -37,10 +36,13 @@ func prepareAdvanced(goctx context.Context, dataGraph, shapesGraph *Graph, cfg *
 		return nil, nil, err
 	}
 	ctx.dataGraph = expanded
-	if _, err := ctx.applyRules(); err != nil && !errors.Is(err, ErrCancelled) {
-		// A stop is not a malformed rule; PrepareContext reports it itself.
-		cfg.report(err)
-	}
+	groups, problems := ctx.loadRules()
+	cfg.reportAll(problems)
+	_, problems, err = ctx.applyRules(groups)
+	cfg.reportAll(problems)
+	// A cancellation is not a malformed rule: report skips it, and
+	// PrepareContext returns it.
+	cfg.report(err)
 	if err := stopped(goctx); err != nil {
 		return nil, nil, err
 	}
