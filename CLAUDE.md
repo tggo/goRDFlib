@@ -63,7 +63,7 @@
 ## Key Packages
 
 ### Storage Backends
-The `store.Store` interface (13 methods) has four implementations:
+The `store.Store` interface (13 methods) has four in-repo implementations plus one external:
 
 | Store | Package | Backend | Plugin name | Persistence |
 |-------|---------|---------|-------------|-------------|
@@ -88,8 +88,8 @@ The `store.Store` interface (13 methods) has four implementations:
   `QueryableStore` or `ReachabilityStore` and the section turns itself on.
   Persistence is the exception — it cannot be detected, so it is `Config.Reopen`.
 - `Config.Known` maps a subtest path to a **reason** and skips it. Use it only
-  for what a backend genuinely cannot do (sparqlstore: named graphs on the test
-  server, bnode labels over the protocol, triple terms). An empty reason is a
+  for what a backend genuinely cannot do (sparqlstore: a BNode context as a
+  named graph, BNode terms). An empty reason is a
   hard error — an unexplained exemption is how a bug becomes a feature.
 - Adding a case here changes the bar for every backend including the external
   ones, which is what the `satellite-stores` CI job exists to catch. The one
@@ -694,7 +694,7 @@ The `store.Store` interface (13 methods) has four implementations:
   nothing. Every triple is `ec.produced(1)` and `ec.stop()`: a huge bnode tree
   ends with `ErrTooManySolutions` or the context error, never a partial graph.
   `WithDescriber` replaces the CBD. Endpoint: RDF response negotiated like
-  CONSTRUCT; the `protocolKnown` exemption is gone (protocol 34/34).
+  CONSTRUCT; protocol 34/34.
 - SERVICE (`service.go`): parsed into `ServicePattern`, **never** evaluated
   over the network by the library (SSRF; same reason LOAD is off). No
   `ServiceHandler` in the context -> `ErrServiceUnsupported` naming
