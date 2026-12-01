@@ -48,7 +48,8 @@ func addWellKnownPrefixes(query string) string {
 
 // parsedQueries caches the parsed form of the SPARQL queries of the shapes
 // graphs (the sh:select, sh:ask and sh:construct of constraints, constraint
-// components, targets and rules), keyed by their text. A constraint's query text is the same for every focus
+// components, targets and rules, and the query of a SHACL-AF function when it is
+// checked on loading), keyed by their text. A constraint's query text is the same for every focus
 // node, since every pre-bound variable is an initial binding rather than text
 // (see preBindTerm), so without the cache the same query was parsed once per
 // focus node. A stored query is never modified: each use gets a shallow copy

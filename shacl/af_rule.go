@@ -50,78 +50,72 @@ type ruleGroup struct {
 	rules   []afRule
 }
 
-// applyRules runs every rule in the shapes graph against the data graph and
-// returns how many triples were added.
-func (ctx *afContext) applyRules() (int, error) {
-	groups, err := ctx.loadRules()
-	if err != nil && len(groups) == 0 {
-		return 0, err
-	}
-	if ctx.loadErr != nil && err == nil {
-		err = ctx.loadErr
-	}
-	if len(groups) == 0 {
-		return 0, err
-	}
-
-	total := 0
+// applyRules runs the rules in groups (see loadRules) against the data graph
+// and returns how many triples were added.
+//
+// problems holds, for each shape, one error for each of its rules that failed,
+// or the error of the iteration limit, in execution order. They do not stop the
+// later shapes. When the context is done, or a query or a write fails, the pass
+// stops: err is set and problems is nil.
+func (ctx *afContext) applyRules(groups []ruleGroup) (total int, problems []error, err error) {
 	for _, group := range groups {
 		if serr := stopped(ctx.ctx); serr != nil {
-			return total, serr
+			return total, nil, serr
 		}
-		added, groupErr := ctx.applyGroup(group)
+		added, groupProblems := ctx.applyGroup(group)
 		total += added
 		if ferr := ctx.failure(); ferr != nil && stopped(ctx.ctx) == nil {
-			return total, ferr
+			return total, nil, ferr
 		}
 		if serr := stopped(ctx.ctx); serr != nil {
 			// A rule whose query was cut short inferred less than it should
 			// have; the run is reported as stopped, not as a malformed rule.
-			return total, serr
+			return total, nil, serr
 		}
-		if groupErr != nil && err == nil {
-			err = groupErr
-		}
+		problems = append(problems, groupProblems...)
 	}
-	return total, err
+	return total, problems, nil
 }
 
-// applyGroup runs one shape's rules.
+// applyGroup runs one shape's rules. It returns how many triples were added,
+// and one error for each rule that failed or the iteration limit error. When
+// the context is done, or a query or a write fails, it returns early with no
+// error: applyRules checks for that.
 //
 // Without WithRuleIteration this is a single ordered pass, which is what the
 // spec describes and what pySHACL does by default. With it, the pass repeats
 // while it keeps producing triples, bounded by the iteration limit.
-func (ctx *afContext) applyGroup(group ruleGroup) (int, error) {
+func (ctx *afContext) applyGroup(group ruleGroup) (int, []error) {
 	total := 0
 	for round := 0; ; round++ {
 		if round >= ctx.cfg.ruleIterationLimit {
-			return total, fmt.Errorf("%w: the rules of %s were still producing triples after %d rounds; raise it with WithRuleIterationLimit, or drop WithRuleIteration to make a single ordered pass",
-				ErrRuleIterationLimit, group.shapeID, ctx.cfg.ruleIterationLimit)
+			return total, []error{fmt.Errorf("%w: the rules of %s were still producing triples after %d rounds; raise it with WithRuleIterationLimit, or drop WithRuleIteration to make a single ordered pass",
+				ErrRuleIterationLimit, group.shapeID, ctx.cfg.ruleIterationLimit)}
 		}
 
 		// The evaluation context is rebuilt each round: a rule that inferred an
 		// rdf:type changes which nodes the next round's targets select.
 		eval := ctx.evalCtx()
 		added := 0
-		var firstErr error
+		var problems []error
 		for i := range group.rules {
-			if err := stopped(ctx.ctx); err != nil {
-				return total + added, err
+			if stopped(ctx.ctx) != nil {
+				return total + added, nil
 			}
 			n, err := ctx.applyRule(eval, group.shapeID, &group.rules[i])
 			ctx.fail(eval.guard.err) // a query of a condition or target failed
 			added += n
-			if ferr := ctx.failure(); ferr != nil && stopped(ctx.ctx) == nil {
-				return total + added, ferr
+			if ctx.failure() != nil && stopped(ctx.ctx) == nil {
+				return total + added, nil
 			}
-			if err != nil && firstErr == nil {
-				firstErr = err
+			if err != nil {
+				problems = append(problems, err)
 			}
 		}
 		total += added
 
-		if firstErr != nil {
-			return total, firstErr
+		if len(problems) > 0 {
+			return total, problems
 		}
 		if added == 0 || !ctx.cfg.ruleIteration {
 			return total, nil
@@ -308,19 +302,18 @@ func preBindThis(query string, focusNode Term) (string, map[string]term.Term) {
 }
 
 // loadRules reads every sh:rule in the shapes graph, grouped by the shape it is
-// attached to and sorted into execution order.
-func (ctx *afContext) loadRules() ([]ruleGroup, error) {
+// attached to and sorted into execution order. It also returns the first
+// problem of each rule it could not load; the others are still loaded.
+func (ctx *afContext) loadRules() ([]ruleGroup, []error) {
 	g := ctx.shapesGraph
 	rulePred := IRI(SHRule)
 
 	byShape := make(map[string]*ruleGroup)
-	var firstErr error
+	var errs []error
 	for _, t := range g.All(nil, &rulePred, nil) {
 		rule, err := ctx.parseRule(t.Subject, t.Object)
 		if err != nil {
-			if firstErr == nil {
-				firstErr = err
-			}
+			errs = append(errs, err)
 			continue
 		}
 		key := t.Subject.String()
@@ -345,7 +338,7 @@ func (ctx *afContext) loadRules() ([]ruleGroup, error) {
 		}
 		return groups[i].shapeID.String() < groups[j].shapeID.String()
 	})
-	return groups, firstErr
+	return groups, sortErrors(errs)
 }
 
 func (ctx *afContext) parseRule(shapeID, node Term) (*afRule, error) {

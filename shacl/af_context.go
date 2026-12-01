@@ -3,6 +3,8 @@ package shacl
 import (
 	"context"
 	"errors"
+	"slices"
+	"strings"
 	"sync"
 )
 
@@ -26,10 +28,11 @@ type afContext struct {
 	// resolving there would repeat the work and re-report the same error.
 	afTargets map[string][]Target
 
-	// loadErr is the first problem found while reading the shapes graph.
-	// Loading continues past it so that one malformed declaration does not
-	// disable everything else, but the error is still surfaced.
-	loadErr error
+	// loadErrs holds the first problem of each function and target that could
+	// not be loaded, and the error of each function whose query does not parse.
+	// Loading continues past them so that one malformed declaration does not
+	// disable everything else.
+	loadErrs []error
 
 	// runErr is the first query evaluation failure of the rule pass, including
 	// inside a SHACL function, which the engine would otherwise turn into an
@@ -72,23 +75,30 @@ func (ctx *afContext) failure() error {
 // newAFContext reads the AF declarations out of the shapes graph.
 //
 // It returns an error only for a problem that leaves nothing usable; a single
-// malformed function or rule is recorded in loadErr and reported to the caller
-// once the usable part has run.
+// malformed function or target is recorded in loadErrs.
 func newAFContext(dataGraph, shapesGraph *Graph, c *config) (*afContext, error) {
 	if dataGraph == nil || shapesGraph == nil {
 		return nil, ErrAdvancedFeatures
 	}
 	ctx := &afContext{dataGraph: dataGraph, shapesGraph: shapesGraph, cfg: c}
-	funcs, err := loadFunctions(shapesGraph)
+	funcs, funcErrs := loadFunctions(shapesGraph)
 	ctx.funcs = funcs
-	ctx.loadErr = err
 
-	targets, terr := ctx.loadAFTargets()
+	targets, targetErrs := ctx.loadAFTargets()
 	ctx.afTargets = targets
-	if ctx.loadErr == nil {
-		ctx.loadErr = terr
-	}
+
+	ctx.loadErrs = slices.Concat(sortErrors(funcErrs), sortErrors(targetErrs))
 	return ctx, nil
+}
+
+// sortErrors sorts errs by message, in place, and returns it. A store can
+// return declarations in any order; sorting makes the order of the errors the
+// same when their messages are the same. It does not fix the messages: they
+// can name blank nodes, and a declaration with several problems gives the
+// first one found.
+func sortErrors(errs []error) []error {
+	slices.SortFunc(errs, func(a, b error) int { return strings.Compare(a.Error(), b.Error()) })
+	return errs
 }
 
 // evalCtx builds a validation context over the current state of the data graph.

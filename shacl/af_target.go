@@ -27,18 +27,16 @@ import (
 // once made rules see Core targets only. Only the AF layer calls it: without
 // SHACL-AF a sh:target is an unrecognised property, which is what a Core-only
 // engine must treat it as.
-func (ctx *afContext) loadAFTargets() (map[string][]Target, error) {
+func (ctx *afContext) loadAFTargets() (map[string][]Target, []error) {
 	g := ctx.shapesGraph
 	pred := IRI(SHTarget)
 	targets := make(map[string][]Target)
-	var firstErr error
+	var errs []error
 
 	for _, t := range g.All(nil, &pred, nil) {
 		query, bindings, err := ctx.resolveTarget(t.Object)
 		if err != nil {
-			if firstErr == nil {
-				firstErr = err
-			}
+			errs = append(errs, err)
 			continue
 		}
 		if query == "" {
@@ -47,7 +45,7 @@ func (ctx *afContext) loadAFTargets() (map[string][]Target, error) {
 		key := t.Subject.String()
 		targets[key] = append(targets[key], Target{Kind: TargetSPARQL, Select: query, Bindings: bindings})
 	}
-	return targets, firstErr
+	return targets, errs
 }
 
 // resolveTarget turns one sh:target value into a SELECT query whose first

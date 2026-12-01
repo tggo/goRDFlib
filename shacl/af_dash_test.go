@@ -228,8 +228,8 @@ func (tc dashTestCase) runFunction(t *testing.T, g *Graph) {
 	if err != nil {
 		t.Fatalf("newAFContext: %v", err)
 	}
-	if af.loadErr != nil {
-		t.Fatalf("loading functions: %v", af.loadErr)
+	if len(af.loadErrs) > 0 {
+		t.Fatalf("loading functions: %v", af.loadErrs)
 	}
 
 	query := dashPrefixes(g) + "SELECT (" + exprs[0].Value() + " AS ?result) WHERE { }"

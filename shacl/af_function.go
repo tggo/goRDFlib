@@ -48,10 +48,10 @@ type shaclParameter struct {
 
 // loadFunctions reads every sh:SPARQLFunction in the shapes graph.
 //
-// A malformed function is reported but does not stop the others from loading:
-// one bad declaration should not disable a whole shapes graph, and the caller
-// sees the error through the error handler or from ApplyRules.
-func loadFunctions(shapesGraph *Graph) (map[string]*shaclFunction, error) {
+// A malformed function does not stop the others from loading: one bad
+// declaration should not disable a whole shapes graph. The errors go to the
+// error handler when validating; ApplyRules returns only its first problem.
+func loadFunctions(shapesGraph *Graph) (map[string]*shaclFunction, []error) {
 	typePred := IRI(RDFType)
 	fnType := IRI(SHSPARQLFunction)
 	nodes := shapesGraph.Subjects(typePred, fnType)
@@ -60,18 +60,26 @@ func loadFunctions(shapesGraph *Graph) (map[string]*shaclFunction, error) {
 	}
 
 	funcs := make(map[string]*shaclFunction, len(nodes))
-	var firstErr error
+	var errs []error
 	for _, node := range nodes {
 		fn, err := parseFunction(shapesGraph, node)
 		if err != nil {
-			if firstErr == nil {
-				firstErr = err
-			}
+			errs = append(errs, err)
 			continue
+		}
+		// The engine makes a SPARQL call to a function whose query does not
+		// parse an expression error, and a FILTER drops a solution whose
+		// expression is an error (SPARQL 1.1 §17): a constraint that calls the
+		// function could conform with nothing reported. This checks that the
+		// query parses, not that it is a SELECT or an ASK. The function stays
+		// declared, so its calls give what they gave before. A query that
+		// parses is cached; one that does not is parsed again on each load.
+		if _, err := parseShapesQuery(fn.query, true); err != nil {
+			errs = append(errs, fmt.Errorf("%w: the query of %s: %w", ErrMalformedFunction, node, err))
 		}
 		funcs[fn.iri] = fn
 	}
-	return funcs, firstErr
+	return funcs, errs
 }
 
 func parseFunction(g *Graph, node Term) (*shaclFunction, error) {

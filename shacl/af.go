@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"slices"
 
 	"github.com/tggo/goRDFlib/provenance"
 	"github.com/tggo/goRDFlib/sparql"
@@ -78,7 +79,8 @@ var ErrRuleIterationLimit = fmt.Errorf("%w: rule iteration limit reached", ErrAd
 var ErrMalformedRule = fmt.Errorf("%w: malformed rule", ErrAdvancedFeatures)
 
 // ErrMalformedFunction is returned for a sh:SPARQLFunction that declares
-// neither sh:select nor sh:ask, or declares both.
+// neither sh:select nor sh:ask, or declares both, or whose query does not
+// parse.
 var ErrMalformedFunction = fmt.Errorf("%w: malformed function", ErrAdvancedFeatures)
 
 // ErrMalformedExpression is returned for a node expression that cannot be
@@ -164,12 +166,31 @@ func WithRuleIterationLimit(n int) Option {
 	}
 }
 
+// reportAll reports errs in order, and reports identical messages in errs only
+// once: a rule or target that several shapes share can give the same message
+// for each of them.
+func (c *config) reportAll(errs []error) {
+	seen := make(map[string]bool, len(errs))
+	for _, err := range errs {
+		if msg := err.Error(); !seen[msg] {
+			seen[msg] = true
+			c.report(err)
+		}
+	}
+}
+
 // WithErrorHandler installs a callback for problems that Validate cannot
 // return, because its signature has no error: a malformed rule, a function that
 // fails to load, a rule set that does not terminate. Without a handler these
 // are silent — validation continues on whatever was inferred before the
-// problem — so a handler is the way to tell "the shapes conform" from "the
-// rules never ran".
+// problem.
+//
+// Validation with WithAdvancedFeatures reports the first problem of each
+// function, target and rule that it cannot load, and each sh:SPARQLFunction
+// whose query does not parse. Identical messages may be reported only once.
+// The query of a rule is parsed only when the rule runs, so a rule that never
+// runs is not checked beyond loading: a handler that is not called does not
+// prove that the rules ran.
 //
 // The handler may be called from validation; it must be safe for concurrent use
 // if the same handler is passed to concurrent Validate calls.
@@ -210,9 +231,13 @@ func ApplyRulesContext(goctx context.Context, dataGraph, shapesGraph *Graph, opt
 		return 0, err
 	}
 	ctx.ctx = goctx
-	n, err := ctx.applyRules()
-	if err == nil {
-		err = ctx.failure()
+	groups, loadProblems := ctx.loadRules()
+	n, problems, err := ctx.applyRules(groups)
+	if err != nil {
+		return n, err
 	}
-	return n, err
+	if all := slices.Concat(loadProblems, ctx.loadErrs, problems); len(all) > 0 {
+		return n, all[0]
+	}
+	return n, ctx.failure()
 }
