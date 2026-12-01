@@ -120,7 +120,7 @@ func (p *MulPath) evalViaStore(st *stopper, g *graph.Graph, subj term.Subject, o
 		// Both endpoints bound: a membership test. The reached nodes are a
 		// set (ReachabilityStore contract), so the pair is emitted at most
 		// once, as the scan did.
-		ok, err := st.reach.reaches(st.ctx, rs, q, obj)
+		ok, err := st.reach.reaches(st.ctx, g, rs, q, obj)
 		if err != nil {
 			return false // see below: fall back, nothing emitted
 		}
@@ -129,7 +129,7 @@ func (p *MulPath) evalViaStore(st *stopper, g *graph.Graph, subj term.Subject, o
 		}
 		return true
 	}
-	reached, err := st.reach.reachable(st.ctx, rs, q)
+	reached, err := st.reach.reachable(st.ctx, g, rs, q)
 	if err != nil {
 		// Documented contract: an error means "compute this yourself", and no
 		// partial result has been emitted, so falling back is safe.
