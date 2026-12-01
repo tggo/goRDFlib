@@ -227,8 +227,10 @@ func executeSPARQLConstruct(ctx context.Context, g *Graph, query string, initBin
 	return out, nil
 }
 
-// resolvePrefixes walks sh:prefixes → sh:declare → sh:prefix/sh:namespace
-// to build a SPARQL PREFIX preamble string.
+// resolvePrefixes builds the SPARQL PREFIX preamble of the query that node
+// carries. It reads the sh:prefixes of node itself and walks
+// sh:prefixes → sh:declare → sh:prefix/sh:namespace from each of its values
+// (SHACL §5.2.1).
 //
 // The prefixes the shapes file itself declares are emitted first, as a
 // fallback. A shapes graph commonly writes sh:prefixes pointing at its own
@@ -236,27 +238,20 @@ func executeSPARQLConstruct(ctx context.Context, g *Graph, query string, initBin
 // DASH suite does exactly that — and without the fallback those prefixed names
 // do not resolve. Explicit sh:declare values come last so they win, SPARQL
 // taking the last declaration of a repeated prefix label.
-// A shapes graph need not declare sh:prefixes at all, in which case the file's
-// own @prefix directives are all a query has; pass a none term for the node.
-func resolvePrefixes(g *Graph, prefixesNode Term) string {
+// When node has no sh:prefixes, collectDefaultPrefixes is used instead.
+func resolvePrefixes(g *Graph, node Term) string {
 	var sb strings.Builder
 	writeGraphPrefixes(g, &sb)
 	seen := make(map[string]bool)
-	if !prefixesNode.IsNone() {
-		collectPrefixes(g, prefixesNode, &sb, seen, make(map[string]bool))
-	} else {
+	values := g.Objects(node, IRI(SH+"prefixes"))
+	if len(values) == 0 {
 		collectDefaultPrefixes(g, &sb, seen)
 	}
-	return sb.String()
-}
-
-// firstOrNone returns the first term of a slice, or a none term when empty. It
-// keeps the "this property may be absent" case out of the call sites.
-func firstOrNone(terms []Term) Term {
-	if len(terms) == 0 {
-		return Term{}
+	visited := make(map[string]bool)
+	for _, v := range values {
+		collectPrefixes(g, v, &sb, seen, visited)
 	}
-	return terms[0]
+	return sb.String()
 }
 
 // writeGraphPrefixes emits the prefix bindings the graph's source document
