@@ -138,9 +138,17 @@ func (s *stopper) fail(err error) {
 }
 
 // triples yields the matching triples to yield, and records a store error on
-// the stopper.
-func (s *stopper) triples(g *graph.Graph, subj term.Subject, p *term.URIRef, obj term.Term, yield func(term.Triple) bool) {
-	for t, err := range g.Triples(s.ctx, subj, p, obj) {
+// the stopper. A literal subj matches none. It must not become a nil Subject:
+// that would match any.
+func (s *stopper) triples(g *graph.Graph, subj term.Term, p *term.URIRef, obj term.Term, yield func(term.Triple) bool) {
+	var from term.Subject
+	if subj != nil {
+		var ok bool
+		if from, ok = subj.(term.Subject); !ok {
+			return
+		}
+	}
+	for t, err := range g.Triples(s.ctx, from, p, obj) {
 		if err != nil {
 			s.fail(err)
 			return
@@ -156,7 +164,7 @@ func (s *stopper) triples(g *graph.Graph, subj term.Subject, p *term.URIRef, obj
 // context is polled every stopCheckInterval steps, including steps that emit
 // nothing, such as a repetition walking a long chain towards an object that is
 // not on it.
-func run(ctx context.Context, p Path, g *graph.Graph, subj term.Subject, obj term.Term) store.TermPairIterator {
+func run(ctx context.Context, p Path, g *graph.Graph, subj, obj term.Term) store.TermPairIterator {
 	return func(yield func(store.TermPair, error) bool) {
 		st := newStopper(ctx)
 		if st.poll() {

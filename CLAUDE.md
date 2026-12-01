@@ -172,6 +172,11 @@ The `store.Store` interface (13 methods) has four implementations:
   already counts its unemitted triples as known.
 
 ### store.ReachabilityStore + paths pushdown
+- **A path can start at a literal or pass through one** (`?x p/^p ?y`, `"x" ^p
+  ?s`, `"x" p* ?o`, §18.4), so `eval` takes any term as its subject. Only
+  `stopper.triples` narrows it, and a literal there matches nothing: as a nil
+  subject it would match everything (#21). `startsAtLiteral` only skips
+  useless work. Guard: `TestPathsOverLiteralsMatchTheDefinition`.
 - `Reachable(ctx, q) ([]term.Term, error)` returns every node reachable in **>= 1**
   steps. Start is in the result only if a cycle leads back to it. Literals count
   as reachable nodes. Cycles must terminate.
@@ -786,7 +791,7 @@ The `store.Store` interface (13 methods) has four implementations:
   the 64th plan blind and turned a per-row EXISTS quadratic (40x at 2,000
   rows, `BenchmarkPathProbeCliff`); work funds the probe that fixes the next
   plan. `evalCtx.n` therefore counts on every `stop()`, cancellable or not.
-  A literal subject is never probed. `offPathProbes` and `probeFloor` are
+  A path from a literal is probed like any other (`bgpCandidate.start`). `offPathProbes` and `probeFloor` are
   the differential-test switches (`TestProbeBudgetDoesNotChangeAnswers`);
   `pathProbeHook` lets tests prove probes ran. A pushed-down `Reachable`
   is one step: its cost is the store's, and its answers are cached per

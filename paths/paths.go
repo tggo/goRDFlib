@@ -2,6 +2,7 @@ package paths
 
 import (
 	"context"
+	"slices"
 	"strings"
 
 	"github.com/tggo/goRDFlib/graph"
@@ -12,12 +13,39 @@ import (
 // Path is a SPARQL-style property path that can be evaluated against a graph.
 // Ported from: rdflib.paths.Path
 type Path interface {
-	// Eval returns matching (subject, object) pairs.
+	// Eval returns matching (subject, object) pairs. A path can also start at
+	// a literal, see EvalFrom.
 	Eval(ctx context.Context, g *graph.Graph, subj term.Subject, obj term.Term) store.TermPairIterator
 	// eval is Eval with a stopper, which carries the context and records a
-	// failure; see cancel.go.
-	eval(st *stopper, g *graph.Graph, subj term.Subject, obj term.Term) func(yield func(term.Term, term.Term) bool)
+	// failure; see cancel.go. subj may be a literal: a triple cannot start at
+	// one, but an inverse step or a zero-length path can.
+	eval(st *stopper, g *graph.Graph, subj, obj term.Term) func(yield func(term.Term, term.Term) bool)
 	pathString() string
+}
+
+// EvalFrom is p.Eval for a subj that may be a literal (nil: any term). No
+// triple starts at a literal, but a path can: "x" ^ex:name ?s matches the
+// triples ?s ex:name "x", and a zero-length path relates any term to itself
+// (SPARQL 1.1 §18.4).
+func EvalFrom(ctx context.Context, p Path, g *graph.Graph, subj, obj term.Term) store.TermPairIterator {
+	return run(ctx, p, g, subj, obj)
+}
+
+// startsAtLiteral reports whether p may have pairs that start at a literal:
+// when its first step can be an inverse one or have length zero. A false
+// result lets a traversal skip the literals it meets.
+func startsAtLiteral(p Path) bool {
+	switch p := p.(type) {
+	case URIRefPath, *NegatedPath:
+		return false
+	case *SequencePath:
+		return len(p.Args) > 0 && startsAtLiteral(p.Args[0])
+	case *AlternativePath:
+		return slices.ContainsFunc(p.Args, startsAtLiteral)
+	case *MulPath:
+		return p.Zero || startsAtLiteral(p.Path)
+	}
+	return true
 }
 
 // --- InvPath: ^p ---
@@ -37,23 +65,12 @@ func (p *InvPath) Eval(ctx context.Context, g *graph.Graph, subj term.Subject, o
 	return run(ctx, p, g, subj, obj)
 }
 
-func (p *InvPath) eval(st *stopper, g *graph.Graph, subj term.Subject, obj term.Term) func(yield func(term.Term, term.Term) bool) {
+func (p *InvPath) eval(st *stopper, g *graph.Graph, subj, obj term.Term) func(yield func(term.Term, term.Term) bool) {
 	return func(yield func(term.Term, term.Term) bool) {
-		// Swap subject/object, evaluate inner, then swap back
-		var objSubj term.Subject
-		if obj != nil {
-			s, ok := obj.(term.Subject)
-			if !ok {
-				// A literal object becomes the inner path's subject, and a
-				// literal is no subject. Leaving objSubj nil here would
-				// make it a wildcard: every pair of the inner path, so a
-				// backward walk through a literal (^p+ to a node that
-				// has a literal child) reached nodes unrelated to it.
-				return
-			}
-			objSubj = s
-		}
-		p.Arg.eval(st, g, objSubj, subj)(func(s, o term.Term) bool {
+		// Swap subject/object, evaluate inner, then swap back. obj may be a
+		// literal; it must stay bound (see triples in cancel.go), or the
+		// inner path would yield all its pairs.
+		p.Arg.eval(st, g, obj, subj)(func(s, o term.Term) bool {
 			return yield(o, s)
 		})
 	}
@@ -85,7 +102,7 @@ func (p *SequencePath) Eval(ctx context.Context, g *graph.Graph, subj term.Subje
 	return run(ctx, p, g, subj, obj)
 }
 
-func (p *SequencePath) eval(st *stopper, g *graph.Graph, subj term.Subject, obj term.Term) func(yield func(term.Term, term.Term) bool) {
+func (p *SequencePath) eval(st *stopper, g *graph.Graph, subj, obj term.Term) func(yield func(term.Term, term.Term) bool) {
 	return func(yield func(term.Term, term.Term) bool) {
 		if len(p.Args) == 0 {
 			return
@@ -120,16 +137,16 @@ func (p *SequencePath) eval(st *stopper, g *graph.Graph, subj term.Subject, obj 
 		}
 		// Evaluate first path, then chain remaining
 		rest := &SequencePath{Args: p.Args[1:]}
+		fromLiteral := startsAtLiteral(rest)
 		p.Args[0].eval(st, g, subj, nil)(func(s1, mid term.Term) bool {
 			if st.stop() {
 				return false
 			}
-			midSubj, ok := mid.(term.Subject)
-			if !ok {
+			if _, ok := mid.(term.Subject); !ok && !fromLiteral {
 				return true
 			}
 			cont := true
-			rest.eval(st, g, midSubj, obj)(func(_, o term.Term) bool {
+			rest.eval(st, g, mid, obj)(func(_, o term.Term) bool {
 				if !yield(s1, o) {
 					cont = false
 					return false
@@ -203,7 +220,7 @@ func (p *AlternativePath) Eval(ctx context.Context, g *graph.Graph, subj term.Su
 	return run(ctx, p, g, subj, obj)
 }
 
-func (p *AlternativePath) eval(st *stopper, g *graph.Graph, subj term.Subject, obj term.Term) func(yield func(term.Term, term.Term) bool) {
+func (p *AlternativePath) eval(st *stopper, g *graph.Graph, subj, obj term.Term) func(yield func(term.Term, term.Term) bool) {
 	return func(yield func(term.Term, term.Term) bool) {
 		for _, alt := range p.Args {
 			cont := true
@@ -262,7 +279,7 @@ func (p *MulPath) Eval(ctx context.Context, g *graph.Graph, subj term.Subject, o
 	return run(ctx, p, g, subj, obj)
 }
 
-func (p *MulPath) eval(st *stopper, g *graph.Graph, subj term.Subject, obj term.Term) func(yield func(term.Term, term.Term) bool) {
+func (p *MulPath) eval(st *stopper, g *graph.Graph, subj, obj term.Term) func(yield func(term.Term, term.Term) bool) {
 	return func(yield func(term.Term, term.Term) bool) {
 		done := make(map[string]bool)
 
@@ -293,7 +310,7 @@ func (p *MulPath) eval(st *stopper, g *graph.Graph, subj term.Subject, obj term.
 				return
 			}
 			seen := make(map[string]bool)
-			p.fwdFrom(st, g, subj, subj, obj, seen, emit)
+			p.fwdFrom(st, g, subj, subj, obj, startsAtLiteral(p.Path), seen, emit)
 		} else if obj != nil {
 			// Backward evaluation to a known object. The object may be a
 			// literal — nothing can be traversed *from* a literal, but plenty
@@ -322,15 +339,17 @@ func (p *MulPath) eval(st *stopper, g *graph.Graph, subj term.Subject, obj term.
 					}
 				}
 			}
+			fromLiteral := startsAtLiteral(p.Path)
 			for _, n := range nodes {
 				if st.stop() {
 					return
 				}
-				if s, ok := n.(term.Subject); ok {
-					seen := make(map[string]bool)
-					if !p.fwdFrom(st, g, s, s, nil, seen, emit) {
-						return
-					}
+				if _, ok := n.(term.Subject); !ok && !fromLiteral {
+					continue
+				}
+				seen := make(map[string]bool)
+				if !p.fwdFrom(st, g, n, n, nil, fromLiteral, seen, emit) {
+					return
 				}
 			}
 		}
@@ -341,11 +360,13 @@ func (p *MulPath) eval(st *stopper, g *graph.Graph, subj term.Subject, obj term.
 // The obj parameter is not passed to the inner path evaluation to avoid
 // restricting the DFS frontier — all neighbors must be explored for correct
 // transitive closure. Filtering by obj is done at the emit/done level.
+// fromLiteral is startsAtLiteral(p.Path): without it the walk ends at a
+// literal, which costs nothing but the pair.
 //
 // It returns false when the traversal must end: emit declined a pair, or st
 // stopped. Every level of the recursion honours that, so a consumer that stops
 // early is never called again.
-func (p *MulPath) fwdFrom(st *stopper, g *graph.Graph, origin term.Term, node term.Subject, obj term.Term, seen map[string]bool, emit func(term.Term, term.Term) bool) bool {
+func (p *MulPath) fwdFrom(st *stopper, g *graph.Graph, origin, node, obj term.Term, fromLiteral bool, seen map[string]bool, emit func(term.Term, term.Term) bool) bool {
 	k := term.TermKey(node)
 	if seen[k] {
 		return true
@@ -364,13 +385,15 @@ func (p *MulPath) fwdFrom(st *stopper, g *graph.Graph, origin term.Term, node te
 			cont = false
 			return false
 		}
-		if p.More {
-			if next, ok := o.(term.Subject); ok {
-				if !p.fwdFrom(st, g, origin, next, obj, seen, emit) {
-					cont = false
-					return false
-				}
-			}
+		if !p.More {
+			return true
+		}
+		if _, ok := o.(term.Subject); !ok && !fromLiteral {
+			return true
+		}
+		if !p.fwdFrom(st, g, origin, o, obj, fromLiteral, seen, emit) {
+			cont = false
+			return false
 		}
 		return true
 	})
@@ -378,9 +401,7 @@ func (p *MulPath) fwdFrom(st *stopper, g *graph.Graph, origin term.Term, node te
 }
 
 // bwdTo traverses backward from node, emitting (reachable, target) pairs.
-// node is a term.Term rather than a term.Subject because a backward traversal
-// legitimately starts at a literal: literals cannot be subjects, but they can
-// be the endpoint of a path. Its result means what fwdFrom's does.
+// Its result means what fwdFrom's does.
 func (p *MulPath) bwdTo(st *stopper, g *graph.Graph, node term.Term, target term.Term, seen map[string]bool, emit func(term.Term, term.Term) bool) bool {
 	k := term.TermKey(node)
 	if seen[k] {
@@ -431,7 +452,7 @@ func (p *NegatedPath) Eval(ctx context.Context, g *graph.Graph, subj term.Subjec
 	return run(ctx, p, g, subj, obj)
 }
 
-func (p *NegatedPath) eval(st *stopper, g *graph.Graph, subj term.Subject, obj term.Term) func(yield func(term.Term, term.Term) bool) {
+func (p *NegatedPath) eval(st *stopper, g *graph.Graph, subj, obj term.Term) func(yield func(term.Term, term.Term) bool) {
 	excluded := make(map[string]bool)
 	for _, u := range p.Excluded {
 		excluded[term.TermKey(u)] = true
@@ -460,7 +481,7 @@ func (p URIRefPath) Eval(ctx context.Context, g *graph.Graph, subj term.Subject,
 	return run(ctx, p, g, subj, obj)
 }
 
-func (p URIRefPath) eval(st *stopper, g *graph.Graph, subj term.Subject, obj term.Term) func(yield func(term.Term, term.Term) bool) {
+func (p URIRefPath) eval(st *stopper, g *graph.Graph, subj, obj term.Term) func(yield func(term.Term, term.Term) bool) {
 	u := p.URI
 	return func(yield func(term.Term, term.Term) bool) {
 		st.triples(g, subj, &u, obj, func(t term.Triple) bool {

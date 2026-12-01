@@ -137,8 +137,11 @@ type bgpCandidate struct {
 	// pattern unless pathExact is set.
 	path bool
 	// pathProbe marks a path with a known endpoint, which probePaths
-	// evaluates up to a limit; s and o hold its endpoints.
+	// evaluates up to a limit; start and o hold its endpoints.
 	pathProbe bool
+	// start is the known start of a path, nil if there is none. Unlike s, it
+	// can be a literal (paths.EvalFrom).
+	start rdflibgo.Term
 	// pathExact means the path's probe stopped below its limit, so count is
 	// its exact number of pairs.
 	pathExact bool
@@ -205,16 +208,16 @@ func newBGPCandidate(tp Triple, bindings map[string]rdflibgo.Term, prefixes map[
 	if tp.PredicatePath != nil {
 		c.path, c.probed = true, true
 		// Bound endpoints still make a path cheaper than an unbound one.
-		subjOK := true
 		if v := resolvePatternTerm(tp.Subject, bindings, prefixes); v != nil {
 			c.fixed++
-			c.s, subjOK = v.(rdflibgo.Subject)
+			c.start = v
+			c.s, _ = v.(rdflibgo.Subject)
 		}
 		if v := resolvePatternTerm(tp.Object, bindings, prefixes); v != nil {
 			c.fixed++
 			c.o = v
 		}
-		c.pathProbe = c.fixed > 0 && subjOK
+		c.pathProbe = c.fixed > 0
 		return c
 	}
 
@@ -350,7 +353,7 @@ func probePaths(ec *evalCtx, g *rdflibgo.Graph, cands []bgpCandidate) {
 		if pathProbeHook != nil {
 			pathProbeHook()
 		}
-		n := probePath(ec, g, c.tp.PredicatePath, c.s, c.o, limit)
+		n := probePath(ec, g, c.tp.PredicatePath, c.start, c.o, limit)
 		if n < limit {
 			c.count, c.pathExact = n, true
 			limit = n
@@ -447,13 +450,13 @@ func probeCount(ec *evalCtx, g *rdflibgo.Graph, s rdflibgo.Subject, p *rdflibgo.
 // known, up to limit, by evaluating it and stopping there. A probe that runs
 // out of steps (bgpPathProbeSteps) returns limit: its count is unknown, and
 // the path keeps the rank of an unprobed one.
-func probePath(ec *evalCtx, g *rdflibgo.Graph, p paths.Path, s rdflibgo.Subject, o rdflibgo.Term, limit int) int {
+func probePath(ec *evalCtx, g *rdflibgo.Graph, p paths.Path, s, o rdflibgo.Term, limit int) int {
 	n := 0
 	ctx := paths.WithStepLimit(ec.context(), bgpPathProbeSteps)
 	if ec != nil {
 		ctx = paths.WithStepsUsed(ctx, &ec.probeSteps)
 	}
-	for _, err := range p.Eval(ctx, g, s, o) {
+	for _, err := range paths.EvalFrom(ctx, p, g, s, o) {
 		if errors.Is(err, paths.ErrStepLimit) {
 			return limit
 		}

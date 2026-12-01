@@ -118,20 +118,35 @@ func TestOrderBGP_PathProbesPerRowAreBounded(t *testing.T) {
 	}
 }
 
-// A path whose subject is bound to a literal has no subject to walk from: it
-// is not probed (a literal is not a Subject), and the query still answers.
+// A path can start at a literal, so one whose subject is bound to a literal is
+// probed like any other. (It was not when no path could start at one, hence
+// the name.) A probe from the literal counts its pairs exactly.
 func TestOrderBGP_PathLiteralSubjectNotProbed(t *testing.T) {
-	pre := map[string]term.Term{"s": term.NewLiteral("x")}
-	c, _ := pathCandidate(t, `SELECT * WHERE { ?s <urn:part>+ ?x }`, pre)
-	if c.pathProbe {
-		t.Error("a path with a literal subject was marked for probing")
+	g := graph.NewGraph()
+	for _, s := range []string{"urn:a", "urn:b"} {
+		if err := g.Add(t.Context(), term.NewURIRefUnsafe(s), term.NewURIRefUnsafe("urn:label"), term.NewLiteral("x")); err != nil {
+			t.Fatal(err)
+		}
 	}
-	if c.fixed != 1 {
-		t.Errorf("fixed = %d, want 1: the literal still binds the subject", c.fixed)
-	}
-	c, _ = pathCandidate(t, `SELECT * WHERE { "x" ^<urn:label> ?x }`, nil)
-	if c.pathProbe {
-		t.Error("a path with a literal subject constant was marked for probing")
+	for _, tc := range []struct {
+		query string
+		pre   map[string]term.Term
+		count int
+	}{
+		{`SELECT * WHERE { ?s <urn:part>+ ?x }`, map[string]term.Term{"s": term.NewLiteral("x")}, 0},
+		{`SELECT * WHERE { "x" ^<urn:label> ?x }`, nil, 2},
+		{`SELECT * WHERE { ?s ^<urn:label> ?x }`, map[string]term.Term{"s": term.NewLiteral("x")}, 2},
+	} {
+		c, _ := pathCandidate(t, tc.query, tc.pre)
+		if !c.pathProbe || c.fixed != 1 || c.start == nil || c.s != nil {
+			t.Errorf("%s: pathProbe=%v fixed=%d start=%v s=%v, want a probe from the literal", tc.query, c.pathProbe, c.fixed, c.start, c.s)
+			continue
+		}
+		cands := []bgpCandidate{c}
+		probeCandidates(newEvalCtx(t.Context()), g, cands)
+		if !cands[0].pathExact || cands[0].count != tc.count {
+			t.Errorf("%s: exact=%v count=%d, want exactly %d", tc.query, cands[0].pathExact, cands[0].count, tc.count)
+		}
 	}
 }
 
