@@ -528,6 +528,9 @@ The `store.Store` interface (13 methods) has four implementations:
   `TestOptionalFilterSeesLeftSide` (incl. `nested group`).
 - The COUNT store pushdown is skipped under initial bindings and for
   `COUNT(?v)` with `?v` not in the pattern; both counted the bare pattern.
+  It is skipped with HAVING, LIMIT 0 never reaches `TriplesWithLimit` (0 is
+  "no limit" there), and no shortcut takes a literal subject, which a store
+  pattern cannot hold. Guard: `TestSinglePatternShortcutAnswers`.
 - A SPARQL constraint whose query does not parse still yields a violation per
   focus node (fail closed) and reports `ErrMalformedConstraint` through
   `WithErrorHandler` once per constraint per run (`guard.malformed`), so a

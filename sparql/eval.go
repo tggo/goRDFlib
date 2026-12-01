@@ -219,7 +219,9 @@ func evalSelect(ec *evalCtx, g *rdflibgo.Graph, q *ParsedQuery, solutions []map[
 	// Pushdown: LIMIT/OFFSET over a single BGP triple pattern with no
 	// ORDER BY, DISTINCT, GROUP BY, aggregates, or project expressions →
 	// use store.TriplesWithLimit to avoid materializing all results.
-	if (q.Limit >= 0 || q.Offset > 0) &&
+	// Not for LIMIT 0, which asks for no rows: TriplesWithLimit takes 0 as
+	// "no limit".
+	if (q.Limit > 0 || q.Limit < 0 && q.Offset > 0) &&
 		len(q.OrderBy) == 0 && !q.Distinct &&
 		len(q.GroupBy) == 0 && !hasAggregates(q) &&
 		len(q.ProjectExprs) == 0 && len(ec.pre) == 0 {
@@ -340,11 +342,12 @@ func isAggregateFuncName(name string) bool {
 
 func evalAggregation(ec *evalCtx, g *rdflibgo.Graph, q *ParsedQuery, solutions []map[string]rdflibgo.Term) []map[string]rdflibgo.Term {
 	// Pushdown: simple COUNT(*) or COUNT(?var) over a single unfiltered BGP
-	// with no GROUP BY → use store.Count to avoid materializing all results.
+	// with no GROUP BY or HAVING → use store.Count to avoid materializing all
+	// results. HAVING filters the one group, so it can remove the row.
 	// The store counts the bare pattern, so not with initial bindings (they
 	// restrict it), and COUNT(?var) only for a variable of the pattern (any
 	// other is unbound in every row and counts 0).
-	if len(q.GroupBy) == 0 && len(q.ProjectExprs) == 1 && len(ec.pre) == 0 {
+	if len(q.GroupBy) == 0 && q.Having == nil && len(q.ProjectExprs) == 1 && len(ec.pre) == 0 {
 		pe := q.ProjectExprs[0]
 		if fe, ok := pe.Expr.(*FuncExpr); ok && fe.Name == "COUNT" && !fe.Distinct {
 			if tp := extractSimpleBGP(q.Where); tp != nil && countsPatternRows(fe, tp) {
@@ -1958,6 +1961,13 @@ func extractSimpleBGP(p Pattern) *Triple {
 	// every triple of ex:p.
 	if isVar(tp.Subject) && (tp.Subject == tp.Predicate || tp.Subject == tp.Object) ||
 		isVar(tp.Predicate) && tp.Predicate == tp.Object {
+		return nil
+	}
+	// A literal is allowed as the subject of a pattern but matches no triple
+	// (§18.1.5). A store pattern cannot hold one there, and leaving it out
+	// would match any subject. Whether a term is a literal does not depend on
+	// the prefixes.
+	if _, ok := resolvePatternTerm(tp.Subject, nil, nil).(rdflibgo.Literal); ok {
 		return nil
 	}
 	return tp
