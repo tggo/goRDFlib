@@ -14,6 +14,7 @@ import (
 	"github.com/tggo/goRDFlib/graph"
 	"github.com/tggo/goRDFlib/internal/bnodes"
 	"github.com/tggo/goRDFlib/internal/iri"
+	"github.com/tggo/goRDFlib/paths"
 	"github.com/tggo/goRDFlib/store"
 	"github.com/tggo/goRDFlib/term"
 )
@@ -1594,20 +1595,10 @@ func bindVar(nb, bindings map[string]rdflibgo.Term, v string, val rdflibgo.Term)
 func eachPathSolution(ec *evalCtx, g *rdflibgo.Graph, tp Triple, rest []Triple, bindings map[string]rdflibgo.Term, prefixes map[string]string, yield func(map[string]rdflibgo.Term) bool) bool {
 	gg := (*graph.Graph)(g)
 
-	var subj term.Subject
+	// Unlike a triple, a path can start at a literal (paths.EvalFrom).
 	sVal := resolvePatternTerm(tp.Subject, bindings, prefixes)
-	if sVal != nil {
-		s, ok := sVal.(term.Subject)
-		if !ok {
-			// Bound to a literal: unmatchable in the subject position (see evalBGP).
-			return true
-		}
-		subj = s
-	}
-
-	var obj term.Term
 	oVal := resolvePatternTerm(tp.Object, bindings, prefixes)
-	obj = oVal
+	subj, obj := sVal, oVal
 
 	// A triple term pattern that resolve could not turn into a term (a
 	// variable in it is still unbound) is not a wildcard: the path runs open
@@ -1618,7 +1609,7 @@ func eachPathSolution(ec *evalCtx, g *rdflibgo.Graph, tp Triple, rest []Triple, 
 	chk := newPathEndChecks(ec, tp, bindings, sVal, oVal, subj == nil, obj == nil)
 
 	cont := true
-	tp.PredicatePath.Eval(ec.context(), gg, subj, obj)(func(pair store.TermPair, err error) bool {
+	paths.EvalFrom(ec.context(), tp.PredicatePath, gg, subj, obj)(func(pair store.TermPair, err error) bool {
 		ec.fail(err)
 		if ec.stop() {
 			cont = false

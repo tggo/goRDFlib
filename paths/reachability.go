@@ -77,7 +77,7 @@ func flatten(p Path) (flatSpec, bool) {
 //
 // The zero-length pair is the caller's responsibility in both paths — this
 // function only ever emits pairs at distance >= 1.
-func (p *MulPath) evalViaStore(st *stopper, g *graph.Graph, subj term.Subject, obj term.Term, emit func(term.Term, term.Term) bool) bool {
+func (p *MulPath) evalViaStore(st *stopper, g *graph.Graph, subj, obj term.Term, emit func(term.Term, term.Term) bool) bool {
 	if !p.More {
 		return false
 	}
@@ -104,6 +104,9 @@ func (p *MulPath) evalViaStore(st *stopper, g *graph.Graph, subj term.Subject, o
 		spec.inverse = !spec.inverse
 	default:
 		return false
+	}
+	if _, ok := start.(term.Subject); !ok && !spec.inverse {
+		return true // no triple starts at a literal
 	}
 
 	if st.reach == nil {
