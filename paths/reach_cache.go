@@ -2,10 +2,12 @@ package paths
 
 import (
 	"context"
+	"reflect"
 	"strconv"
 	"strings"
 	"sync"
 
+	"github.com/tggo/goRDFlib/graph"
 	"github.com/tggo/goRDFlib/store"
 	"github.com/tggo/goRDFlib/term"
 )
@@ -21,10 +23,35 @@ import (
 // SPARQL query (WithReachabilityCache). Errors are never cached; a failed
 // query falls back to the local traversal and is asked again next time.
 //
+// One evaluation can read several stores (GRAPH, or a caller's own use of
+// WithReachabilityCache), so an answer belongs to the data it was read from
+// (reachSource) as well as to the query.
+//
 // Safe for concurrent use. Cached slices are shared and must not be modified.
 type reachCache struct {
 	mu sync.Mutex
-	m  map[string]*reachEntry
+	m  map[reachCacheEntryKey]*reachEntry
+}
+
+// reachCacheEntryKey identifies a cached answer. query names the graph within
+// its store, but not the store: graphs in separate stores often have the same
+// identifier, since it is store.DefaultGraph unless the caller sets one.
+type reachCacheEntryKey struct {
+	source any    // reachSource
+	query  string // reachKey
+}
+
+// reachSource returns a comparable value that identifies the data g reads: its
+// store, so that graphs over one store share answers. A store that cannot be
+// a map key (a struct value holding a slice, even in a field of an interface
+// type, say) would panic as one; g stands in for it, and only evaluations over
+// that same *graph.Graph share answers. Comparable is asked of the value, not
+// of its type: the type does not tell what an interface field holds.
+func reachSource(g *graph.Graph) any {
+	if s := g.Store(); reflect.ValueOf(s).Comparable() {
+		return s
+	}
+	return g
 }
 
 // reachEntry is one cached answer: the nodes in the store's order, and, built
@@ -81,9 +108,9 @@ func reachCacheIn(ctx context.Context) *reachCache {
 	return c
 }
 
-// reachable answers q from the cache or from rs.
-func (c *reachCache) reachable(ctx context.Context, rs store.ReachabilityStore, q store.ReachabilityQuery) ([]term.Term, error) {
-	e, err := c.entry(ctx, rs, q)
+// reachable answers q over g from the cache or from rs, the store of g.
+func (c *reachCache) reachable(ctx context.Context, g *graph.Graph, rs store.ReachabilityStore, q store.ReachabilityQuery) ([]term.Term, error) {
+	e, err := c.entry(ctx, g, rs, q)
 	if err != nil {
 		return nil, err
 	}
@@ -94,17 +121,17 @@ func (c *reachCache) reachable(ctx context.Context, rs store.ReachabilityStore, 
 // both endpoints bound asks this once per pair it tests, so the answer comes
 // from a set of term keys built once per cached answer (reachEntry.has), not
 // from a scan of every reached node.
-func (c *reachCache) reaches(ctx context.Context, rs store.ReachabilityStore, q store.ReachabilityQuery, target term.Term) (bool, error) {
-	e, err := c.entry(ctx, rs, q)
+func (c *reachCache) reaches(ctx context.Context, g *graph.Graph, rs store.ReachabilityStore, q store.ReachabilityQuery, target term.Term) (bool, error) {
+	e, err := c.entry(ctx, g, rs, q)
 	if err != nil {
 		return false, err
 	}
 	return e.has(target), nil
 }
 
-// entry returns the cached answer to q, asking rs on a miss.
-func (c *reachCache) entry(ctx context.Context, rs store.ReachabilityStore, q store.ReachabilityQuery) (*reachEntry, error) {
-	k := reachKey(q)
+// entry returns the cached answer to q over g, asking rs on a miss.
+func (c *reachCache) entry(ctx context.Context, g *graph.Graph, rs store.ReachabilityStore, q store.ReachabilityQuery) (*reachEntry, error) {
+	k := reachCacheEntryKey{source: reachSource(g), query: reachKey(q)}
 	c.mu.Lock()
 	e, ok := c.m[k]
 	c.mu.Unlock()
@@ -117,7 +144,7 @@ func (c *reachCache) entry(ctx context.Context, rs store.ReachabilityStore, q st
 	}
 	c.mu.Lock()
 	if c.m == nil {
-		c.m = make(map[string]*reachEntry)
+		c.m = make(map[reachCacheEntryKey]*reachEntry)
 	}
 	if prev, ok := c.m[k]; ok {
 		e = prev // another goroutine stored it first
@@ -129,7 +156,7 @@ func (c *reachCache) entry(ctx context.Context, rs store.ReachabilityStore, q st
 	return e, nil
 }
 
-// reachKey identifies q. The separator is NUL, as in provenance: a literal's
+// reachKey identifies q within one store. The separator is NUL, as in provenance: a literal's
 // lexical form goes into TermKey verbatim, so a printable separator would let
 // a crafted literal forge another query's key.
 func reachKey(q store.ReachabilityQuery) string {
