@@ -1454,6 +1454,12 @@ func eachBGPSolution(ec *evalCtx, g *rdflibgo.Graph, triples []Triple, bindings 
 		return eachPathSolution(ec, g, tp, rest, bindings, prefixes, yield)
 	}
 
+	// Such a triple term resolves to no term below, which would make it a
+	// wildcard.
+	if unmatchableTripleTerm(tp.Subject) || unmatchableTripleTerm(tp.Object) {
+		return true
+	}
+
 	// Check for triple term patterns with variables in subject/object
 	subjIsVarTT := strings.HasPrefix(tp.Subject, "<<( ") && tripleTermHasVariables(tp.Subject)
 	objIsVarTT := strings.HasPrefix(tp.Object, "<<( ") && tripleTermHasVariables(tp.Object)
@@ -1741,15 +1747,25 @@ func splitTripleTermParts(s string) []string {
 		} else if s[i] == '>' && i+1 < len(s) && s[i+1] == '>' {
 			depth--
 			i++ // skip second >
-		} else if s[i] == '"' || s[i] == '\'' {
-			// Skip string literal
-			q := s[i]
-			i++
-			for i < len(s) && s[i] != q {
-				if s[i] == '\\' {
-					i++
-				}
+		} else if s[i] == '<' {
+			// An IRI: a quote in it (<http://example.org/it's>) starts no string.
+			for i < len(s) && s[i] != '>' {
 				i++
+			}
+		} else if s[i] == '\\' {
+			i++ // an escape in a prefixed name (ex:it\'s)
+		} else if s[i] == '"' || s[i] == '\'' {
+			// Skip a string, short or long ("""a "quoted" word""").
+			rest := s[i:]
+			long := len(rest) >= 6 && rest[1] == rest[0] && rest[2] == rest[0]
+			end := closingQuoteIndex(rest, rest[0], long)
+			switch {
+			case end < 0:
+				i = len(s)
+			case long:
+				i += end + 2
+			default:
+				i += end
 			}
 		} else if s[i] == ' ' && depth == 0 {
 			part := strings.TrimSpace(s[start:i])
@@ -1785,6 +1801,28 @@ func tripleTermHasVariables(s string) bool {
 		}
 	}
 	return false
+}
+
+// unmatchableTripleTerm reports whether s is a triple term pattern that no
+// term can match, whatever its variables are bound to: one with a literal as
+// its subject, or a literal or triple term as its predicate, at any depth. It
+// is not an RDF term, like a triple with a literal subject (SPARQL 1.1
+// §18.1.5), and resolves to none. One that does not have three parts resolves
+// to none either. Whether a term is a literal does not depend on the prefixes.
+func unmatchableTripleTerm(s string) bool {
+	if !strings.HasPrefix(s, "<<( ") || !strings.HasSuffix(s, " )>>") {
+		return false
+	}
+	parts := splitTripleTermParts(s[4 : len(s)-4])
+	if len(parts) != 3 {
+		return true
+	}
+	for _, p := range parts[:2] {
+		if _, ok := resolvePatternTerm(p, nil, nil).(rdflibgo.Literal); ok {
+			return true
+		}
+	}
+	return strings.HasPrefix(parts[1], "<<( ") || unmatchableTripleTerm(parts[0]) || unmatchableTripleTerm(parts[2])
 }
 
 // matchTripleTermPattern attempts to match a TripleTerm against a pattern string with variables.
@@ -1956,6 +1994,10 @@ func extractSimpleBGP(p Pattern) *Triple {
 		return nil
 	}
 	if strings.HasPrefix(tp.Object, "<<( ") && tripleTermHasVariables(tp.Object) {
+		return nil
+	}
+	// Nor can it hold a triple term that is no RDF term.
+	if unmatchableTripleTerm(tp.Subject) || unmatchableTripleTerm(tp.Object) {
 		return nil
 	}
 	// A variable repeated within the pattern (?x ex:p ?x) constrains the
