@@ -25,7 +25,10 @@ type ParsedQuery struct {
 	Describe       []string
 	GroupBy        []Expr
 	GroupByAliases []string // parallel to GroupBy: variable name if (expr AS ?var), else ""
-	Having         Expr
+	// Having is the HAVING condition of a query with a GROUP BY or an
+	// aggregate (hasAggregates). The parser makes any other HAVING a filter in
+	// Where.
+	Having Expr
 	// TrailingValues is the VALUES clause that follows the solution modifiers
 	// of a grouped query (SPARQL 1.2 §18.2.4.1: it is joined with the grouped
 	// solutions, before the SELECT expressions). Set only for a query that

@@ -980,7 +980,9 @@ The `store.Store` interface (13 methods) has four in-repo implementations plus o
   (`claimBlankLabels`; a FILTER does not end a BGP, every other element does). The COUNT/ASK store shortcuts refuse a pattern
   with a repeated variable: a store pattern has only wildcards.
 - Known gaps: `BNODE("x")` is not fresh per solution; aggregates inside
-  function calls stay unbound.
+  function calls stay unbound in SELECT and HAVING (ORDER BY replaces them
+  first, `orderAggregates`). Outside SELECT, GROUP BY and aggregates are not
+  evaluated. HAVING without groups is a filter (`havingAsFilter`).
 
 ### shacl/ recursion, datatypes, order
 - Any new place that creates an `evalContext` or `nodeExprContext` must pass on
