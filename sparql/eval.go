@@ -76,8 +76,10 @@ func evalQuery(ec *evalCtx, g *rdflibgo.Graph, q *ParsedQuery, initBindings map[
 	case "SELECT":
 		return evalSelect(ec, g, q, solutions)
 	case "ASK":
-		// Pushdown: single BGP triple pattern → store.Exists
-		if tp := extractSimpleBGP(q.Where); tp != nil {
+		// Pushdown: single BGP triple pattern → store.Exists. Not under initial
+		// bindings: the store would be asked for the bare pattern, and solutions
+		// already holds what matches with them.
+		if tp := extractSimpleBGP(q.Where); tp != nil && len(ec.pre) == 0 {
 			if qs, ok := g.Store().(store.QueryableStore); ok {
 				pat := buildStorePattern(tp, q.Prefixes)
 				found, err := qs.Exists(ec.context(), pat, g.Identifier())
