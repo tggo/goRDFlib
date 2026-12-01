@@ -185,8 +185,9 @@ func evalSelect(ec *evalCtx, g *rdflibgo.Graph, q *ParsedQuery, solutions []map[
 
 	// ORDER BY
 	if len(q.OrderBy) > 0 {
+		orderBy, _ := orderAggregates(q)
 		sortSolutions(ec, solutions, func(a, b map[string]rdflibgo.Term) int {
-			for _, ob := range q.OrderBy {
+			for _, ob := range orderBy {
 				va := evalExprWithGraph(ec, ob.Expr, a, q.Prefixes, g, q.NamedGraphs)
 				vb := evalExprWithGraph(ec, ob.Expr, b, q.Prefixes, g, q.NamedGraphs)
 				c := compareTermValues(va, vb)
@@ -306,7 +307,21 @@ projectVars:
 
 // --- Aggregation ---
 
+// hasAggregates reports whether q uses an aggregate in SELECT, HAVING or ORDER
+// BY. Without GROUP BY, all its solutions are then one group (§11.2).
 func hasAggregates(q *ParsedQuery) bool {
+	if projectsAggregate(q) || containsAggregate(q.Having) {
+		return true
+	}
+	for _, ob := range q.OrderBy {
+		if containsAggregate(ob.Expr) {
+			return true
+		}
+	}
+	return false
+}
+
+func projectsAggregate(q *ParsedQuery) bool {
 	for _, pe := range q.ProjectExprs {
 		if containsAggregate(pe.Expr) {
 			return true
@@ -412,6 +427,7 @@ func evalAggregation(ec *evalCtx, g *rdflibgo.Graph, q *ParsedQuery, solutions [
 		order = append(order, "")
 	}
 
+	_, orderAggs := orderAggregates(q)
 	var result []map[string]rdflibgo.Term
 	for _, k := range order {
 		if ec.stop() {
@@ -431,6 +447,12 @@ func evalAggregation(ec *evalCtx, g *rdflibgo.Graph, q *ParsedQuery, solutions [
 			hval := evalAggExprWithGraph(ec, q.Having, grp.members, q.Prefixes, g, q.NamedGraphs)
 			if !effectiveBooleanValue(hval) {
 				continue
+			}
+		}
+
+		for i, agg := range orderAggs {
+			if val := evalAggregateWithGraph(ec, agg, grp.members, q.Prefixes, g, q.NamedGraphs); val != nil {
+				row[orderAggregateVar(i)] = val
 			}
 		}
 

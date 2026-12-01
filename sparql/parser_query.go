@@ -482,6 +482,15 @@ func (p *sparqlParser) parseSubQuery() (*ParsedQuery, error) {
 	if err := p.parseTrailingValues(q); err != nil {
 		return nil, err
 	}
+	// The other checks of validate are not made for a subquery. This one
+	// is, when only HAVING or ORDER BY has an aggregate: the variable would
+	// be unbound in the one row, which then joins with any other. With an
+	// aggregate in SELECT too, such a subquery has always been accepted.
+	if !projectsAggregate(q) {
+		if err := validateImplicitGroup(q); err != nil {
+			return nil, err
+		}
+	}
 	return q, nil
 }
 

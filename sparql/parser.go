@@ -169,6 +169,7 @@ func (p *sparqlParser) parse() (*ParsedQuery, error) {
 		if err := p.parseSolutionModifiers(q); err != nil {
 			return nil, err
 		}
+		havingAsFilter(q)
 		return q, nil
 	}
 	if p.matchKeywordCI("WHERE") {
@@ -224,12 +225,34 @@ func resolveNamespace(base, ns string) string {
 	return iri.Resolve(base, ns)
 }
 
+// havingAsFilter makes the HAVING of a query without groups a filter of its
+// WHERE pattern, which is what it is there (SPARQL 1.1 §18.2.4.2), whatever
+// the query form. A HAVING with an aggregate needs a group, so it stays.
+func havingAsFilter(q *ParsedQuery) {
+	if q.Having == nil || q.Where == nil || len(q.GroupBy) > 0 || hasAggregates(q) {
+		return
+	}
+	if q.Type == "CONSTRUCT" && len(q.Construct) == 0 {
+		// CONSTRUCT WHERE: the template is the pattern without the filter.
+		// Its blank-node labels are variables there, as everywhere in WHERE,
+		// so that the template has the nodes they match. Parse does the same
+		// later, for the pattern.
+		q.Construct = extractTemplateFromPattern(blankLabelsToVars(q.Where))
+	}
+	q.Where = &FilterPattern{Pattern: q.Where, Expr: q.Having}
+	q.Having = nil
+}
+
 // parseTrailingValues reads the optional VALUES (or legacy BINDINGS) clause
 // after the solution modifiers of a SELECT. A query that groups keeps it in
 // q.TrailingValues, to be joined with the grouped solutions (SPARQL 1.2
 // §18.2.4.1); any other query joins it into the WHERE pattern, which is
 // equivalent there and lets LIMIT and OFFSET apply to the joined solutions.
+//
+// Either way the clause comes after HAVING (§18.2.4), so a HAVING without
+// groups is moved into the WHERE pattern first.
 func (p *sparqlParser) parseTrailingValues(q *ParsedQuery) error {
+	havingAsFilter(q)
 	p.skipWS()
 	switch {
 	case p.matchKeywordCI("BINDINGS"):

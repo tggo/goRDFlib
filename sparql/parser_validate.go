@@ -48,26 +48,8 @@ func (p *sparqlParser) validate(q *ParsedQuery) error {
 			}
 		}
 
-		// Without GROUP BY but with aggregates, plain variables are invalid
-		if len(q.GroupBy) == 0 && len(q.ProjectExprs) > 0 {
-			hasAgg := false
-			for _, pe := range q.ProjectExprs {
-				if containsAggregate(pe.Expr) {
-					hasAgg = true
-					break
-				}
-			}
-			if hasAgg {
-				aggVars := make(map[string]bool)
-				for _, pe := range q.ProjectExprs {
-					aggVars[pe.Var] = true
-				}
-				for _, v := range q.Variables {
-					if !aggVars[v] {
-						return fmt.Errorf("sparql parse error: variable ?%s must be aggregated (no GROUP BY)", v)
-					}
-				}
-			}
+		if err := validateImplicitGroup(q); err != nil {
+			return err
 		}
 
 		// Duplicate AS variables
@@ -140,6 +122,34 @@ func (p *sparqlParser) validate(q *ParsedQuery) error {
 			if inScope[pe.Var] {
 				return fmt.Errorf("sparql parse error: variable ?%s already defined in inner scope", pe.Var)
 			}
+		}
+	}
+	return nil
+}
+
+// validateImplicitGroup checks what a SELECT without GROUP BY projects when an
+// aggregate, in HAVING and ORDER BY too, makes its solutions one group: not a
+// plain variable (§11.4). A trailing VALUES is joined after grouping, so its
+// variables are not plain ones.
+func validateImplicitGroup(q *ParsedQuery) error {
+	if len(q.GroupBy) > 0 || !hasAggregates(q) {
+		return nil
+	}
+	if q.Variables == nil {
+		return fmt.Errorf("sparql parse error: SELECT * not allowed with an aggregate in HAVING or ORDER BY")
+	}
+	projected := make(map[string]bool)
+	for _, pe := range q.ProjectExprs {
+		projected[pe.Var] = true
+	}
+	if q.TrailingValues != nil {
+		for _, tv := range q.TrailingValues.Vars {
+			projected[tv] = true
+		}
+	}
+	for _, v := range q.Variables {
+		if !projected[v] {
+			return fmt.Errorf("sparql parse error: variable ?%s must be aggregated (no GROUP BY)", v)
 		}
 	}
 	return nil
