@@ -323,5 +323,5 @@ func resolvePrefixesForValidator(g *Graph, cd componentDef, vd *validatorDef) st
 	}
 	vn := vals[0]
 
-	return resolvePrefixes(g, firstOrNone(g.Objects(vn, IRI(SH+"prefixes"))))
+	return resolvePrefixes(g, vn)
 }
