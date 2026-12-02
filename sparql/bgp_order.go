@@ -211,7 +211,6 @@ func newBGPCandidate(tp Triple, bindings map[string]rdflibgo.Term, prefixes map[
 		if v := resolvePatternTerm(tp.Subject, bindings, prefixes); v != nil {
 			c.fixed++
 			c.start = v
-			c.s, _ = v.(rdflibgo.Subject)
 		}
 		if v := resolvePatternTerm(tp.Object, bindings, prefixes); v != nil {
 			c.fixed++

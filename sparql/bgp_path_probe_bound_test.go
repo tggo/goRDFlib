@@ -119,9 +119,8 @@ func TestOrderBGP_PathProbesPerRowAreBounded(t *testing.T) {
 }
 
 // A path can start at a literal, so one whose subject is bound to a literal is
-// probed like any other. (It was not when no path could start at one, hence
-// the name.) A probe from the literal counts its pairs exactly.
-func TestOrderBGP_PathLiteralSubjectNotProbed(t *testing.T) {
+// probed like any other. A probe from the literal counts its pairs exactly.
+func TestOrderBGP_PathLiteralSubjectIsProbed(t *testing.T) {
 	g := graph.NewGraph()
 	for _, s := range []string{"urn:a", "urn:b"} {
 		if err := g.Add(t.Context(), term.NewURIRefUnsafe(s), term.NewURIRefUnsafe("urn:label"), term.NewLiteral("x")); err != nil {
