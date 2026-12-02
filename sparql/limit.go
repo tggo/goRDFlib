@@ -61,6 +61,9 @@ func (e *evalCtx) produced(n int) bool {
 func pushdownLimit(q *ParsedQuery) int {
 	switch q.Type {
 	case "ASK":
+		if isGrouped(q) {
+			return 0 // HAVING may reject the group of the first solution
+		}
 		return 1
 	case "SELECT", "CONSTRUCT":
 		if q.Limit <= 0 || len(q.OrderBy) > 0 || q.Distinct ||

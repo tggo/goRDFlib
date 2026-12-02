@@ -77,6 +77,16 @@ func evalQuery(ec *evalCtx, g *rdflibgo.Graph, q *ParsedQuery, initBindings map[
 	case "SELECT":
 		return evalSelect(ec, g, q, solutions)
 	case "ASK":
+		// GROUP BY and HAVING apply to ASK as to every query form (§18.2.4.1):
+		// ASK { ... } GROUP BY ?s HAVING (COUNT(*) > 1) is false when no
+		// group passes, though the pattern matches.
+		if isGrouped(q) {
+			solutions = evalAggregation(ec, g, q, solutions)
+			if ec.poll() {
+				return nil, nil
+			}
+			return &Result{Type: "ASK", AskResult: len(solutions) > 0}, nil
+		}
 		// Pushdown: single BGP triple pattern → store.Exists. Not under initial
 		// bindings: the store would be asked for the bare pattern, and solutions
 		// already holds what matches with them.
@@ -112,11 +122,24 @@ func evalQuery(ec *evalCtx, g *rdflibgo.Graph, q *ParsedQuery, initBindings map[
 
 // applyModifiers applies ORDER BY, OFFSET and LIMIT to the solutions of a
 // CONSTRUCT or DESCRIBE query (same as SELECT).
+// isGrouped reports whether q groups its solutions: GROUP BY, or an aggregate in
+// SELECT, HAVING or ORDER BY (one implicit group, §11.2).
+func isGrouped(q *ParsedQuery) bool {
+	return len(q.GroupBy) > 0 || hasAggregates(q)
+}
+
+// applyModifiers applies the solution modifiers of a CONSTRUCT or DESCRIBE:
+// GROUP BY/HAVING, ORDER BY, OFFSET, LIMIT. The grammar gives every query
+// form the same SolutionModifier (§18.2.4.1); a template or DESCRIBE ?v then
+// sees the grouped rows, where only group keys are bound.
 func applyModifiers(ec *evalCtx, g *rdflibgo.Graph, q *ParsedQuery, solutions []map[string]rdflibgo.Term) []map[string]rdflibgo.Term {
-	// Apply ORDER BY, LIMIT, OFFSET to solutions (same as SELECT)
+	if isGrouped(q) {
+		solutions = evalAggregation(ec, g, q, solutions)
+	}
 	if len(q.OrderBy) > 0 {
+		orderBy, _ := orderAggregates(q)
 		sortSolutions(ec, solutions, func(a, b map[string]rdflibgo.Term) int {
-			for _, ob := range q.OrderBy {
+			for _, ob := range orderBy {
 				va := evalExprWithGraph(ec, ob.Expr, a, q.Prefixes, g, q.NamedGraphs)
 				vb := evalExprWithGraph(ec, ob.Expr, b, q.Prefixes, g, q.NamedGraphs)
 				c := compareTermValues(va, vb)
@@ -145,7 +168,7 @@ func applyModifiers(ec *evalCtx, g *rdflibgo.Graph, q *ParsedQuery, solutions []
 
 func evalSelect(ec *evalCtx, g *rdflibgo.Graph, q *ParsedQuery, solutions []map[string]rdflibgo.Term) (*Result, error) {
 	// Aggregation
-	if len(q.GroupBy) > 0 || hasAggregates(q) {
+	if isGrouped(q) {
 		solutions = evalAggregation(ec, g, q, solutions)
 	}
 
