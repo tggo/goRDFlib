@@ -32,6 +32,14 @@ type ValidationResult struct {
 	ResultMessages            []Term
 	Details                   []ValidationResult
 
+	// Annotations are the annotation property values of a result produced
+	// by a SPARQL-based constraint or constraint component that declares
+	// sh:resultAnnotation (SHACL-SPARQL 1.2, "Annotation Properties"),
+	// sorted by property and value; nil when there are none. A report
+	// written as RDF carries each one as the triple
+	// (result node, Property, Value).
+	Annotations []Annotation
+
 	// SourceLine is the 1-based line in the parsed source that this result
 	// blames, or 0 when none could be determined. It is filled in only when
 	// Validate was given WithSourceLines.

@@ -247,6 +247,7 @@ func parseConstraints(g *Graph, s *Shape, shapes map[string]*Shape) []Constraint
 		}
 		sc.Prefixes = resolvePrefixes(g, v)
 		sc.Messages = g.Objects(v, IRI(SH+"message"))
+		sc.Annotations = parseResultAnnotations(g, v)
 		if sev := g.Objects(v, IRI(SH+"severity")); len(sev) > 0 {
 			sc.Severity = sev[0]
 		}

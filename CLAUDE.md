@@ -571,6 +571,24 @@ The `store.Store` interface (13 methods) has four in-repo implementations plus o
   new component needs one `case`, not plumbing. Off by default: it changes
   every report.
 
+### shacl/ result annotations (`result_annotation.go`)
+- `sh:resultAnnotation` on a `sh:sparql` constraint or a component validator
+  (SHACL-SPARQL 1.2 "Annotation Properties", same text as SHACL-AF). Always
+  on, not behind `WithAdvancedFeatures`: it is an optional 1.2 feature and
+  its `sh:` terms mean the same in both specs.
+- Variable: `sh:annotationVarName`, else `localName` of the property — the
+  function parameter names use, so both map alike. Only a **solution**
+  binding counts: an ASK validator or a query that failed has none and gets
+  only the `sh:annotationValue` defaults; a pre-bound `$value` is not one.
+- `ValidationResult.Annotations` is sorted by property and value with each
+  pair once, and is part of the `orderResults` key: two results differing
+  only in `?team` would otherwise follow query row order.
+- An ill-formed declaration is left out and reported by `illFormedShapes`
+  (`ErrIllFormedShape`); `parseResultAnnotation` decides both. A component
+  validator is shared by its shapes and reported once.
+- The library writes no RDF report; a caller that does emits
+  (result, Property, Value) per annotation.
+
 ### shacl/ CompiledShapes (issue #39)
 - `CompileShapes` parses the shapes graph once; `CompiledShapes.Validate` is
   safe for concurrent use. It works because parsed `*Shape`s are read-only
