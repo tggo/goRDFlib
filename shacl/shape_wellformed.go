@@ -35,8 +35,10 @@ func lenientShapes(c *config) { c.strictShapes = false }
 func illFormedShapes(g *Graph, shapes map[string]*Shape) []error {
 	var errs []error
 	pathPred := IRI(SH + "path")
+	seen := map[string]bool{}
 	for _, key := range slices.Sorted(maps.Keys(shapes)) {
 		s := shapes[key]
+		errs = append(errs, illFormedAnnotations(g, s, seen)...)
 		if !s.IsProperty {
 			continue
 		}

@@ -19,9 +19,11 @@ type paramDef struct {
 }
 
 type validatorDef struct {
-	IsASK    bool   // true=ASK, false=SELECT
-	Query    string // sh:ask or sh:select
-	Messages []Term // sh:message on the validator
+	Node        Term               // the sh:validator / sh:nodeValidator / sh:propertyValidator node
+	IsASK       bool               // true=ASK, false=SELECT
+	Query       string             // sh:ask or sh:select
+	Messages    []Term             // sh:message on the validator
+	Annotations []ResultAnnotation // sh:resultAnnotation on the validator (SHACL-SPARQL 1.2)
 }
 
 func (c *SPARQLComponentConstraint) ComponentIRI() string {
@@ -126,6 +128,7 @@ func (c *SPARQLComponentConstraint) result(shape *Shape, focusNode, value Term, 
 	if msgs := resultMessages(row, vars, c.Validator.Messages, componentMessages); msgs != nil {
 		r.ResultMessages = msgs
 	}
+	r.Annotations = annotationsOf(c.Validator.Annotations, row)
 	return r
 }
 
@@ -236,7 +239,7 @@ func parseValidator(g *Graph, compNode Term, pred string) *validatorDef {
 		return nil
 	}
 	vn := vals[0]
-	vd := &validatorDef{}
+	vd := &validatorDef{Node: vn}
 
 	if ask := g.Objects(vn, IRI(SH+"ask")); len(ask) > 0 {
 		vd.IsASK = true
@@ -249,6 +252,7 @@ func parseValidator(g *Graph, compNode Term, pred string) *validatorDef {
 	}
 
 	vd.Messages = g.Objects(vn, IRI(SH+"message"))
+	vd.Annotations = parseResultAnnotations(g, vn)
 
 	return vd
 }

@@ -667,6 +667,9 @@ Full W3C SHACL Core validation engine -- **98/98 W3C SHACL Core tests pass (100%
 - `WithDefaultMessages()`: a generated `sh:resultMessage` per constraint
   component ("Less than 1 values on ex:p1->ex:title") for results the shapes
   give none
+- Result annotations (`sh:resultAnnotation`, SHACL-SPARQL 1.2): a SPARQL-based
+  constraint or component validator copies variables of each solution onto
+  its result as `ValidationResult.Annotations`
 
 ### Source Lines in Validation Results
 
