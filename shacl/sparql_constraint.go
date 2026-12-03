@@ -10,12 +10,13 @@ import (
 // SPARQLConstraint implements sh:sparql on shapes. Each focus node is validated
 // by running a SELECT query with $this pre-bound. Each result row is a violation.
 type SPARQLConstraint struct {
-	Node        Term   // the blank/IRI node of the sh:sparql object
-	Select      string // the sh:select query body
-	Prefixes    string // resolved PREFIX preamble
-	Messages    []Term // sh:message on the constraint
-	Deactivated bool   // sh:deactivated
-	Severity    Term   // sh:severity of the constraint; overrides the shape's (SHACL-SPARQL 1.2)
+	Node        Term               // the blank/IRI node of the sh:sparql object
+	Select      string             // the sh:select query body
+	Prefixes    string             // resolved PREFIX preamble
+	Messages    []Term             // sh:message on the constraint
+	Deactivated bool               // sh:deactivated
+	Severity    Term               // sh:severity of the constraint; overrides the shape's (SHACL-SPARQL 1.2)
+	Annotations []ResultAnnotation // sh:resultAnnotation on the constraint (SHACL-SPARQL 1.2)
 
 	// prepared holds the query text Evaluate runs, keyed by the textual
 	// $PATH binding ("" for a shape without a predicate path): the text
@@ -95,6 +96,7 @@ func (c *SPARQLConstraint) Evaluate(ctx *evalContext, shape *Shape, focusNode Te
 		}, c.Messages); msgs != nil {
 			r.ResultMessages = msgs
 		}
+		r.Annotations = annotationsOf(c.Annotations, nil)
 		return []ValidationResult{r}
 	}
 
@@ -127,6 +129,7 @@ func (c *SPARQLConstraint) Evaluate(ctx *evalContext, shape *Shape, focusNode Te
 		}, c.Messages); msgs != nil {
 			r.ResultMessages = msgs
 		}
+		r.Annotations = annotationsOf(c.Annotations, row)
 
 		results = append(results, r)
 	}

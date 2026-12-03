@@ -18,7 +18,7 @@ import (
 
 // orderResults sorts results, and recursively their details, into a stable
 // order: by focus node, then result path, constraint component, value,
-// severity, messages, source shape and source constraint.
+// severity, messages, annotations, source shape and source constraint.
 //
 // Blank node labels are compared last. A parser gives blank nodes fresh labels
 // on every parse, so a label cannot order results the same way across two
@@ -85,6 +85,11 @@ func newResultOrderKey(r *ValidationResult) resultOrderKey {
 		add(m)
 	}
 	stable.WriteByte(1) // end of the variable-length message list
+	for _, a := range r.Annotations {
+		add(a.Property)
+		add(a.Value)
+	}
+	stable.WriteByte(1) // end of the annotation list
 	add(r.SourceShape)
 	add(r.SourceConstraint)
 	return resultOrderKey{stable: stable.String(), labels: labels.String()}
