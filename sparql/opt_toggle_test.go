@@ -2,5 +2,5 @@ package sparql
 
 // setOpts turns the optimisations (opt_toggle.go) on or off together.
 func setOpts(off bool) {
-	offMergeJoinedBGPs, offBGPComponents, offPreBoundJoinSubst, offPathProbes, offJoinRightSide, offGraphPreBound, offRowIndex = off, off, off, off, off, off, off
+	offMergeJoinedBGPs, offBGPComponents, offPreBoundJoinSubst, offPathProbes, offJoinRightSide, offGraphPreBound, offRowIndex, offGraphProbe = off, off, off, off, off, off, off, off
 }

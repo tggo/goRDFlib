@@ -251,7 +251,7 @@ func TestOptimisationsDoNotChangeAnswers(t *testing.T) {
 	g := optGraph(t)
 	root := map[string]term.Term{"this": term.NewURIRefUnsafe("http://example.org/root")}
 	defer setOpts(false)
-	probes, joins, optionals, preBoundOptionals, graphs, buckets := 0, 0, 0, 0, 0, 0
+	probes, joins, optionals, preBoundOptionals, graphs, buckets, skipped := 0, 0, 0, 0, 0, 0, 0
 	pathProbeHook = func() { probes++ }
 	joinRightSideHook = func() { joins++ }
 	optionalRightSideHook = func(preBound bool) {
@@ -262,12 +262,13 @@ func TestOptimisationsDoNotChangeAnswers(t *testing.T) {
 	}
 	graphPreBoundHook = func() { graphs++ }
 	rowIndexHook = func() { buckets++ }
+	graphProbeHook = func() { skipped++ }
 	// The data is small, so a side evaluated once rarely has enough rows to
 	// be bucketed; bucket every one of them.
 	minRows := rowIndexMin
 	rowIndexMin = 1
 	defer func() {
-		pathProbeHook, joinRightSideHook, optionalRightSideHook, graphPreBoundHook, rowIndexHook = nil, nil, nil, nil, nil
+		pathProbeHook, joinRightSideHook, optionalRightSideHook, graphPreBoundHook, rowIndexHook, graphProbeHook = nil, nil, nil, nil, nil, nil
 		rowIndexMin = minRows
 	}()
 	n := 600
@@ -325,7 +326,7 @@ func TestOptimisationsDoNotChangeAnswers(t *testing.T) {
 			t.Errorf("plain engine, query %d: pre-bound (%d rows) vs textual (%d rows)\n%s", i, len(b), len(d), q)
 		}
 	}
-	t.Logf("compared %d random queries (%d with rows), %d path probes, %d joins with their right side evaluated once or substituted (%d of them OPTIONALs, %d pre-bound), %d pre-bound GRAPH patterns, %d bucket lookups", compared, nonEmpty, probes, joins, optionals, preBoundOptionals, graphs, buckets)
+	t.Logf("compared %d random queries (%d with rows), %d path probes, %d joins with their right side evaluated once or substituted (%d of them OPTIONALs, %d pre-bound), %d pre-bound GRAPH patterns, %d bucket lookups, %d named graphs skipped", compared, nonEmpty, probes, joins, optionals, preBoundOptionals, graphs, buckets, skipped)
 	if probes < n/10 {
 		t.Errorf("only %d path probes ran: the generator no longer exercises them", probes)
 	}
@@ -343,6 +344,9 @@ func TestOptimisationsDoNotChangeAnswers(t *testing.T) {
 	}
 	if buckets < n/10 {
 		t.Errorf("only %d rows were looked up in a bucket: the generator no longer exercises rowIndex", buckets)
+	}
+	if skipped < n/10 {
+		t.Errorf("only %d named graphs were skipped by a graphProbe: the generator no longer exercises it", skipped)
 	}
 	if compared < n/3 || nonEmpty < compared/5 {
 		t.Errorf("only %d of %d queries compared, %d with rows: the generator is too weak", compared, n, nonEmpty)

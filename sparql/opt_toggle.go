@@ -6,8 +6,9 @@ package sparql
 // paths when ordering a BGP, evaluating the right side of a join once or
 // with the left row substituted (joinSide), evaluating a pre-bound GRAPH
 // pattern with the pre-bound values in the graphs they select
-// (evalGraphPatternPreBound), and bucketing the rows of a join, OPTIONAL or
-// MINUS side evaluated once (rowIndex). Tests turn them off
+// (evalGraphPatternPreBound), bucketing the rows of a join, OPTIONAL or
+// MINUS side evaluated once (rowIndex), and skipping the named graphs a
+// GRAPH pattern's required triples are missing from (graphProbe). Tests turn them off
 // to compare an optimised evaluation with the plain one
 // (TestOptimisationsDoNotChangeAnswers); nothing else writes them, so they are
 // read without synchronisation and must only be changed by a test that runs
@@ -20,11 +21,16 @@ var (
 	offJoinRightSide     bool
 	offGraphPreBound     bool
 	offRowIndex          bool
+	offGraphProbe        bool
 )
 
 // rowIndexHook, when set, is called for every lookup of a row in a rowIndex
 // bucket, so a test can prove the joins it compares are hash joins.
 var rowIndexHook func()
+
+// graphProbeHook, when set, is called for every named graph a graphProbe
+// skips, so a test can prove the GRAPH patterns it compares skip some.
+var graphProbeHook func()
 
 // graphPreBoundHook, when set, is called for every GRAPH pattern evaluated on
 // the pre-bound path (evalGraphPatternPreBound), so a test can prove the
