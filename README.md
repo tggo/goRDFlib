@@ -366,6 +366,21 @@ err := jsonld.ParseNodes(ctx, g, f, json.RawMessage(`{"@vocab": "https://schema.
 `ParseNodesStream` delivers to a handler instead; `NewNodeParser` with
 `ParseNode`/`Flush` takes nodes from any source.
 
+#### JSON-LD named graphs
+
+`jsonld.Parse`, `ParseStream` and `ParseNodesStream` flatten named graphs into
+one graph. To keep the graph names (`{"@id": G, "@graph": [...]}`), use the
+quad forms: `jsonld.ParseDataset(ctx, ds, r)` fills a `graph.Dataset` like
+`trig.ParseDataset`, and `ParseQuadStream`, `ParseNodesQuadStream` and
+`NewNodeQuadParser` deliver `(s, p, o, graph)` with a nil graph for the
+default graph. The default graph comes first, then the named graphs by name.
+
+```go
+err := jsonld.ParseQuadStream(ctx, f, func(s rdflibgo.Subject, p rdflibgo.URIRef, o rdflibgo.Term, g rdflibgo.Term) error {
+    return store.Insert(s, p, o, g) // g == nil: default graph
+})
+```
+
 #### Streaming N-Quads output
 
 `nq.Serialize` buffers and sorts a whole graph. To write statements as they are

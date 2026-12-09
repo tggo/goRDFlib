@@ -136,9 +136,20 @@ func addDatasetWith(out sink, ds *ld.RDFDataset, cfg *config, conv *converter, s
 			return commit(out, stmts, cfg, src)
 		}
 	}
+	// One graph at a time, in graphNames order: json-gold's serializer ranges
+	// over its map of graphs, so the whole dataset at once would come out in
+	// a different order on every call and disagree with the fast path.
 	var sb strings.Builder
 	if err := guard("serializing expanded RDF", func() error {
-		return (&ld.NQuadRDFSerializer{}).SerializeTo(&sb, ds)
+		ser := &ld.NQuadRDFSerializer{}
+		one := ld.NewRDFDataset()
+		for _, name := range graphNames(ds) {
+			one.Graphs = map[string][]*ld.Quad{name: ds.Graphs[name]}
+			if err := ser.SerializeTo(&sb, one); err != nil {
+				return err
+			}
+		}
+		return nil
 	}); err != nil {
 		return fmt.Errorf("json-ld: serializing expanded RDF: %w", err)
 	}
@@ -268,14 +279,17 @@ func parseNQuadsWith(out sink, nqStr string, cfg *config, conv *converter, src [
 
 	// One statement per N-Quads line.
 	stmts := make([]statement, 0, strings.Count(nqStr, "\n")+1)
-	collect := func(s rdflibgo.Subject, p rdflibgo.URIRef, o rdflibgo.Term, _ rdflibgo.Term) error {
+	collect := func(s rdflibgo.Subject, p rdflibgo.URIRef, o rdflibgo.Term, g rdflibgo.Term) error {
 		if b, ok := s.(rdflibgo.BNode); ok {
 			s = conv.bnode(b.Value())
 		}
 		if b, ok := o.(rdflibgo.BNode); ok {
 			o = conv.bnode(b.Value())
 		}
-		stmts = append(stmts, statement{s, p, o})
+		if b, ok := g.(rdflibgo.BNode); ok {
+			g = conv.bnode(b.Value())
+		}
+		stmts = append(stmts, statement{s, p, o, g})
 		return nil
 	}
 	if err := nq.ParseStream(strings.NewReader(nqStr), collect, nqOpts...); err != nil {

@@ -186,7 +186,8 @@ func runW3CToRDF(t *testing.T, tc w3cTest, report bool) error {
 	}
 
 	// Parse flattens named graphs into one, so the expected quads are
-	// flattened the same way before comparing.
+	// flattened the same way before comparing; checkW3CQuads then compares
+	// with graph names.
 	want := rdflibgo.NewGraph()
 	exp, err := os.ReadFile(filepath.Join(w3cDir, filepath.FromSlash(tc.Expect)))
 	if err != nil {
@@ -207,6 +208,56 @@ func runW3CToRDF(t *testing.T, tc w3cTest, report bool) error {
 			testutil.AssertGraphEqual(t, want, got) // prints the difference
 		}
 		return errors.New("graph differs from the expected output")
+	}
+	return checkW3CQuads(t, tc, opts, exp, report)
+}
+
+// checkW3CQuads compares ParseQuadStream's output with the expected quads,
+// graph names included (issue #92). Each side is folded into one graph:
+// the graph name goes into the predicate, and a blank-node graph name, which
+// a predicate cannot carry, also gets an edge to every subject in it, so
+// the isomorphism check holds its identity too.
+func checkW3CQuads(t *testing.T, tc w3cTest, opts []Option, exp []byte, report bool) error {
+	ctx := t.Context()
+	fold := func(g *rdflibgo.Graph) func(s rdflibgo.Subject, p rdflibgo.URIRef, o rdflibgo.Term, name rdflibgo.Term) error {
+		return func(s rdflibgo.Subject, p rdflibgo.URIRef, o rdflibgo.Term, name rdflibgo.Term) error {
+			switch n := name.(type) {
+			case nil:
+				return g.Add(ctx, s, p, o)
+			case rdflibgo.URIRef:
+				return g.Add(ctx, s, rdflibgo.NewURIRefUnsafe(p.Value()+" @graph "+n.Value()), o)
+			case rdflibgo.BNode:
+				if err := g.Add(ctx, n, rdflibgo.NewURIRefUnsafe("urn:x-test:holds"), s); err != nil {
+					return err
+				}
+				return g.Add(ctx, s, rdflibgo.NewURIRefUnsafe(p.Value()+" @graph _:"), o)
+			default:
+				return fmt.Errorf("graph name %v is neither an IRI nor a blank node", name)
+			}
+		}
+	}
+	in, err := os.Open(filepath.Join(w3cDir, filepath.FromSlash(tc.Input)))
+	if err != nil {
+		return err
+	}
+	defer in.Close()
+	got := rdflibgo.NewGraph()
+	if err := ParseQuadStream(ctx, in, fold(got), opts...); err != nil {
+		return fmt.Errorf("ParseQuadStream: %w", err)
+	}
+	want := rdflibgo.NewGraph()
+	if err := nq.ParseStream(strings.NewReader(string(exp)), nq.StreamHandler(fold(want))); err != nil {
+		return fmt.Errorf("expected output does not parse: %w", err)
+	}
+	same, err := testutil.Isomorphic(ctx, want, got)
+	if err != nil {
+		return err
+	}
+	if !same {
+		if report {
+			testutil.AssertGraphEqual(t, want, got)
+		}
+		return errors.New("quads differ from the expected output (graph names)")
 	}
 	return nil
 }

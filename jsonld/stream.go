@@ -20,7 +20,8 @@ var ErrNilHandler = errors.New("jsonld: ParseStream handler must not be nil")
 // ParseStream parses JSON-LD from r and passes each triple to h instead of
 // adding it to a graph. It takes the same options as Parse and delivers
 // exactly the triples Parse would add, in the same order, with the same
-// provenance calls. As with Parse, named graphs are flattened.
+// provenance calls. As with Parse, named graphs are flattened;
+// ParseQuadStream keeps them.
 //
 // JSON-LD cannot be streamed on the input side: the document is expanded
 // whole, and h is called only after the conversion succeeded — a document

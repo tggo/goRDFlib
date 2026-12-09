@@ -1,6 +1,7 @@
 package jsonld
 
 import (
+	"slices"
 	"strings"
 
 	rdflibgo "github.com/tggo/goRDFlib"
@@ -11,19 +12,42 @@ import (
 	"github.com/piprate/json-gold/ld"
 )
 
-// statement is one triple read from json-gold's output; graph names are
-// dropped (see datasetStatements).
+// statement is one quad read from json-gold's output. g is the graph name:
+// nil for the default graph, otherwise a URIRef or a BNode (issue #92). The
+// triple-only entry points ignore it, which is how they flatten.
 type statement struct {
 	s rdflibgo.Subject
 	p rdflibgo.URIRef
 	o rdflibgo.Term
+	g rdflibgo.Term
+}
+
+// defaultGraphName is json-gold's key for the default graph.
+const defaultGraphName = "@default"
+
+// graphNames returns the graph names of ds in delivery order: the default
+// graph first, then the named graphs sorted by json-gold's name for them.
+// Ranging over ds.Graphs directly would deliver graphs in a different order
+// on every call; both conversion paths use this order, so they agree.
+func graphNames(ds *ld.RDFDataset) []string {
+	names := make([]string, 0, len(ds.Graphs))
+	for name := range ds.Graphs {
+		if name != defaultGraphName {
+			names = append(names, name)
+		}
+	}
+	slices.Sort(names)
+	if _, ok := ds.Graphs[defaultGraphName]; ok {
+		names = slices.Insert(names, 0, defaultGraphName)
+	}
+	return names
 }
 
 // datasetStatements converts json-gold's RDFDataset straight into statements,
 // skipping the N-Quads text round trip. ok is false when any node would need
 // the N-Quads parser's judgement (an ill-formed IRI, an unusual label, a bad
 // language tag); the caller then takes the text path, which reports exactly
-// what it always has. Graph names are ignored, as in the text path.
+// what it always has. A graph name is held to the same rules as a subject.
 //
 // Every "return nil, false" below is an eligibility rule with a case in
 // TestDatasetFastPathEligibility; TestDatasetPathsAgreeOnParse and
@@ -109,8 +133,24 @@ func (c *converter) statements(ds *ld.RDFDataset) (stmts []statement, ok bool) {
 		}
 		return c.bnode(v[2:]), true
 	}
-	for _, qs := range ds.Graphs {
-		for _, q := range qs {
+	for _, name := range graphNames(ds) {
+		var g rdflibgo.Term
+		switch {
+		case name == defaultGraphName:
+		case strings.HasPrefix(name, "_:"):
+			b, good := bnode(name)
+			if !good {
+				return nil, false
+			}
+			g = b
+		default:
+			u, good := iri(name)
+			if !good {
+				return nil, false
+			}
+			g = u
+		}
+		for _, q := range ds.Graphs[name] {
 			var s rdflibgo.Subject
 			switch sn := q.Subject.(type) {
 			case ld.IRI:
@@ -171,11 +211,11 @@ func (c *converter) statements(ds *ld.RDFDataset) (stmts []statement, ok bool) {
 			default:
 				return nil, false
 			}
-			if !unbounded && quadSize(q) > maxFastLine {
+			if !unbounded && quadSize(q)+len(name) > maxFastLine {
 				// The text path would enforce its line-length cap here.
 				return nil, false
 			}
-			stmts = append(stmts, statement{s, p, o})
+			stmts = append(stmts, statement{s, p, o, g})
 		}
 	}
 	return stmts, true

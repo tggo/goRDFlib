@@ -53,7 +53,7 @@ const nodeBatchSize = 256
 // A NodeParser is not safe for concurrent use.
 type NodeParser struct {
 	cfg     config
-	h       TripleHandler
+	h       QuadHandler
 	opts    *ld.JsonLdOptions
 	active  *ld.Context
 	issuer  *ld.IdentifierIssuer
@@ -75,6 +75,19 @@ type NodeParser struct {
 // as JSON bytes (json.RawMessage or []byte). nil means the nodes carry their
 // own contexts.
 func NewNodeParser(context any, h TripleHandler, opts ...Option) (*NodeParser, error) {
+	if h == nil {
+		return nil, ErrNilHandler
+	}
+	return NewNodeQuadParser(context, func(s rdflibgo.Subject, p rdflibgo.URIRef, o rdflibgo.Term, _ rdflibgo.Term) error {
+		return h(s, p, o)
+	}, opts...)
+}
+
+// NewNodeQuadParser is NewNodeParser keeping graph names (issue #92): a node
+// that is itself a named graph, `{"@id": G, "@graph": [...]}`, delivers its
+// statements with graph G; everything else has a nil graph. Each batch
+// delivers its default graph first, then its named graphs ordered by name.
+func NewNodeQuadParser(context any, h QuadHandler, opts ...Option) (*NodeParser, error) {
 	if h == nil {
 		return nil, ErrNilHandler
 	}
@@ -204,7 +217,7 @@ func (p *NodeParser) Flush(ctx context.Context) error {
 	cfg.provenance = nil // reported below, from lineOf
 	prov := p.cfg.provenance
 	return addDatasetWith(func(st statement) error {
-		if err := p.h(st.s, st.p, st.o); err != nil {
+		if err := p.h(st.s, st.p, st.o, st.g); err != nil {
 			return err
 		}
 		if prov != nil {

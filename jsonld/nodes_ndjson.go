@@ -67,8 +67,20 @@ func ParseNodesStream(ctx context.Context, r io.Reader, context any, h TripleHan
 	if h == nil {
 		return ErrNilHandler
 	}
-	p, err := NewNodeParser(context, func(s rdflibgo.Subject, pr rdflibgo.URIRef, o rdflibgo.Term) error {
-		if err := h(s, pr, o); err != nil {
+	return ParseNodesQuadStream(ctx, r, context, func(s rdflibgo.Subject, p rdflibgo.URIRef, o rdflibgo.Term, _ rdflibgo.Term) error {
+		return h(s, p, o)
+	}, opts...)
+}
+
+// ParseNodesQuadStream is ParseNodesStream keeping graph names: a line that
+// is a named graph, `{"@id": G, "@graph": [...]}`, delivers its statements
+// with graph G (see NewNodeQuadParser).
+func ParseNodesQuadStream(ctx context.Context, r io.Reader, context any, h QuadHandler, opts ...Option) error {
+	if h == nil {
+		return ErrNilHandler
+	}
+	p, err := NewNodeQuadParser(context, func(s rdflibgo.Subject, pr rdflibgo.URIRef, o rdflibgo.Term, g rdflibgo.Term) error {
+		if err := h(s, pr, o, g); err != nil {
 			return handlerError{err}
 		}
 		return nil

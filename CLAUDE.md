@@ -425,13 +425,34 @@ The `store.Store` interface (13 methods) has four in-repo implementations plus o
   canonicalisation, no rdfDirection, missing context errors). None is in our
   conversion. A known test that starts passing **fails the run** — remove it.
 - Parse flattens named graphs, so the expected N-Quads are flattened too;
-  graph names are not checked. A local loader maps the suite's base URL to
+  `checkW3CQuads` then checks graph names through `ParseQuadStream`.
+  A local loader maps the suite's base URL to
   the checkout; nothing is fetched.
 - json-gold writes "JSON Canonicalization error …" *as the value* of an
   rdf:JSON literal it cannot canonicalise (anything but an object).
   `checkJSONLiterals` turns that into `ErrUnsupportedJSONLiteral`.
 - `testutil.Isomorphic` exists for probing a test expected to fail without
   failing the run (AssertGraphEqual marks the T).
+
+### jsonld/ graph names (issue #92, `quads.go`)
+- `statement` carries the graph name (`g`, nil = default); the triple entry
+  points ignore it, which is how they flatten. `ParseQuadStream`,
+  `ParseDataset`, `ParseNodesQuadStream`, `NewNodeQuadParser` keep it.
+- **Graph order is ours, statement order is json-gold's.** `graphNames`
+  (default first, then sorted) drives both paths: the fast path loops it and
+  the text path serializes one graph at a time in it, because
+  `NQuadRDFSerializer` ranges over its map. Within a graph json-gold's order
+  varies between expansions, so the path agreement test
+  (`TestQuadPathsAgree`, seeded random docs) runs both paths on **one**
+  expansion.
+- A graph name follows the subject rules: a blank name goes through
+  `conv.bnode` on both paths (one node with that label elsewhere), an
+  ill-formed or relative IRI sends the document to the text path, which drops
+  those statements like any other ill-formed IRI. The name counts toward the
+  fast path's line-length bound.
+- `TestW3CToRDF` also compares quads (`checkW3CQuads`: graph IRI folded into
+  the predicate, a blank graph name gets a membership edge); 43 tests fail if
+  graph names are dropped.
 
 ### jsonld/ node streaming (issue #53, `nodes.go`, `nodes_ndjson.go`)
 - `NodeParser`/`ParseNodes`: one shared context, processed once; each node
