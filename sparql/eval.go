@@ -1227,6 +1227,7 @@ func evalPatternPreBound(ec *evalCtx, g *rdflibgo.Graph, pattern Pattern, pre ma
 			return nil
 		}
 		side := newOptionalSide(ec, g, p.Optional, true, prefixes, namedGraphs)
+		side.side.pre = pre
 		var result []map[string]rdflibgo.Term
 		for _, mb := range main {
 			if ec.stop() {
@@ -1394,10 +1395,12 @@ func projectedBindings(q *ParsedQuery, pre map[string]rdflibgo.Term) map[string]
 // is not matched in full once per left row, exactly as for a join's right
 // side. Without initial bindings, the right side's solutions do not depend
 // on the left row (SPARQL 1.1 §18.2.1); only the LeftJoin condition does,
-// and conds is evaluated per row. On the pre-bound path that holds too: the
-// initial bindings reach the right side's expressions through ec.pre, the
-// same for every left row, never through the row (preBound only tells the
-// test hook which path this is).
+// and conds is evaluated per row. On the pre-bound path that holds too, but
+// the side evaluated once must be evaluated with the initial bindings
+// (joinSide.pre): they are constants in every scope, triple patterns
+// included. Evaluated without them, a pre-bound variable inside a nested
+// OPTIONAL matched anything, and filtering those rows by the binding
+// afterwards dropped the left row instead of leaving it unextended.
 //
 // An optionalSide is not safe for concurrent use.
 type optionalSide struct {

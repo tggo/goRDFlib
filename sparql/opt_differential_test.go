@@ -155,7 +155,7 @@ func (o *optGen) group() string {
 	var sb strings.Builder
 	n := 1 + o.r.IntN(4)
 	for range n {
-		kind := o.r.IntN(16)
+		kind := o.r.IntN(17)
 		if o.depth > 3 && kind > 4 {
 			kind = 0
 		}
@@ -198,6 +198,11 @@ func (o *optGen) group() string {
 				body += o.pick("FILTER (BOUND("+name+")) ", "FILTER (!BOUND("+name+")) ", "BIND ("+name+" AS ?e) ")
 			}
 			sb.WriteString("GRAPH " + name + " { " + body + "} ")
+		case 16:
+			// A GRAPH ?g side of an OPTIONAL or a join, taking the left
+			// row's values.
+			name := o.pick("?g", "?a", "?b")
+			sb.WriteString(o.pick("OPTIONAL ", "") + "{ GRAPH " + name + " { " + o.group() + "} } ")
 		}
 	}
 	return sb.String()

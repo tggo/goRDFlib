@@ -36,6 +36,9 @@ type joinSide struct {
 	// once indexes the right side's solutions once evaluated is set.
 	once      *rowIndex
 	evaluated bool
+	// pre, on the pre-bound path, holds the initial bindings: a side
+	// evaluated once is evaluated with them (evalPatternPreBound).
+	pre map[string]rdflibgo.Term
 }
 
 func newJoinSide(ec *evalCtx, g *rdflibgo.Graph, pattern Pattern, prefixes map[string]string, namedGraphs map[string]*rdflibgo.Graph) *joinSide {
@@ -63,13 +66,29 @@ func newJoinSide(ec *evalCtx, g *rdflibgo.Graph, pattern Pattern, prefixes map[s
 // true, only those compatible with lb join it; otherwise all of them do.
 func (j *joinSide) rows(lb map[string]rdflibgo.Term) (rows []map[string]rdflibgo.Term, filter bool) {
 	if j.perRow {
+		switch j.pattern.(type) {
+		case *BGP, *ServicePattern:
+		default:
+			if j.pre != nil {
+				// evalPatternWithBindings would evaluate this group without
+				// the initial bindings and filter afterwards, which is wrong
+				// for a non-monotonic group (an OPTIONAL or MINUS over a
+				// pre-bound variable): evaluate it with them, then keep what
+				// the row allows.
+				return compatibleWith(j.ec, evalPatternPreBound(j.ec, j.g, j.pattern, j.pre, j.prefixes, j.namedGraphs), lb), false
+			}
+		}
 		return evalPatternWithBindings(j.ec, j.g, j.pattern, lb, j.prefixes, j.namedGraphs), false
 	}
 	if j.free != nil && j.free.bindsAVariableIn(lb, nil) {
 		return evalPatternPreBound(j.ec, j.g, j.pattern, lb, j.prefixes, j.namedGraphs), false
 	}
 	if !j.evaluated {
-		j.once = newRowIndex(evalPattern(j.ec, j.g, j.pattern, j.prefixes, j.namedGraphs))
+		if j.pre != nil {
+			j.once = newRowIndex(evalPatternPreBound(j.ec, j.g, j.pattern, j.pre, j.prefixes, j.namedGraphs))
+		} else {
+			j.once = newRowIndex(evalPattern(j.ec, j.g, j.pattern, j.prefixes, j.namedGraphs))
+		}
 		j.evaluated = true
 	}
 	return j.once.candidates(lb, nil), true
