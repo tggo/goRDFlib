@@ -599,14 +599,25 @@ The `store.Store` interface (13 methods) has four in-repo implementations plus o
   its `sh:` terms mean the same in both specs.
 - Variable: `sh:annotationVarName`, else `localName` of the property — the
   function parameter names use, so both map alike. Only a **solution**
-  binding counts: an ASK validator or a query that failed has none and gets
-  only the `sh:annotationValue` defaults; a pre-bound `$value` is not one.
+  binding counts: an ASK validator has none and gets only the
+  `sh:annotationValue` defaults; a pre-bound `$value` is not one. A query
+  that failed (the fail-closed result) gets **no** annotations: a default
+  would disguise a processing failure as an ordinary violation.
+- `sh:annotationVarName` must be a SPARQL VARNAME (`validVarName`); `"?team"`
+  is ill-formed, since it could never bind and would silently fall back to
+  the defaults. A property local name that is no VARNAME (`urn:x:a-b`)
+  just names no variable, as the spec says.
+- Cost is bounded by the shapes graph: defaults are deduplicated at parse,
+  and `annotationsOf` sorts and compacts (it once scanned per append,
+  quadratic: 2.6 s for 40k values). Guard: `TestManyAnnotationDefaultsStayCheap`.
 - `ValidationResult.Annotations` is sorted by property and value with each
   pair once, and is part of the `orderResults` key: two results differing
   only in `?team` would otherwise follow query row order.
 - An ill-formed declaration is left out and reported by `illFormedShapes`
   (`ErrIllFormedShape`); `parseResultAnnotation` decides both. A component
-  validator is shared by its shapes and reported once.
+  validator is shared by its shapes and reported once. **Every** validator of
+  a component is checked, not only the one a shape selected
+  (`TestIllFormedAnnotationOnUnselectedValidator`).
 - The library writes no RDF report; a caller that does emits
   (result, Property, Value) per annotation.
 

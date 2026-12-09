@@ -96,7 +96,9 @@ func (c *SPARQLConstraint) Evaluate(ctx *evalContext, shape *Shape, focusNode Te
 		}, c.Messages); msgs != nil {
 			r.ResultMessages = msgs
 		}
-		r.Annotations = annotationsOf(c.Annotations, nil)
+		// No annotations: this result reports a query that could not run,
+		// not a solution, and a default such as ex:team "core" would pass
+		// it off as an ordinary violation to whoever routes by annotation.
 		return []ValidationResult{r}
 	}
 

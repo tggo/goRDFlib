@@ -76,18 +76,66 @@ func parseResultAnnotation(g *Graph, node Term) (ResultAnnotation, error) {
 	a := ResultAnnotation{
 		Node:     node,
 		Property: props[0],
-		Defaults: g.Objects(node, IRI(SH+"annotationValue")),
+		Defaults: uniqueTerms(g.Objects(node, IRI(SH+"annotationValue"))),
 	}
 	switch names := g.Objects(node, IRI(SH+"annotationVarName")); {
 	case len(names) == 0:
-		a.VarName = localName(a.Property.Value())
+		// A property whose local name is not a variable name (urn:x:a-b,
+		// a trailing "/") names no variable: the annotation always uses its
+		// defaults. That is the spec's rule, not a malformed shape.
+		if v := localName(a.Property.Value()); validVarName(v) {
+			a.VarName = v
+		}
 	case len(names) > 1 || !names[0].IsLiteral() || names[0].Language() != "" || names[0].Datatype() != XSD+"string":
 		return ResultAnnotation{}, fmt.Errorf("%w: result annotation %s has %s as sh:annotationVarName; it takes at most one xsd:string literal (SHACL-SPARQL 1.2, Annotation Properties)",
 			ErrIllFormedShape, node, termList(names))
+	case !validVarName(names[0].Value()):
+		// A name no solution can bind would silently fall back to the
+		// defaults for every result; "?team" for "team" is the usual slip.
+		return ResultAnnotation{}, fmt.Errorf("%w: result annotation %s has sh:annotationVarName %q, which is not a SPARQL variable name (VARNAME, without ? or $) (SHACL-SPARQL 1.2, Annotation Properties)",
+			ErrIllFormedShape, node, names[0].Value())
 	default:
 		a.VarName = names[0].Value()
 	}
 	return a, nil
+}
+
+// validVarName reports whether v is a SPARQL 1.1 VARNAME (grammar [166]):
+// PN_CHARS_U or a digit first, then PN_CHARS_U, digits, U+00B7,
+// U+0300-U+036F and U+203F-U+2040.
+func validVarName(v string) bool {
+	if v == "" {
+		return false
+	}
+	for i, r := range v {
+		switch {
+		case r == '_' || r >= 'A' && r <= 'Z' || r >= 'a' && r <= 'z' || r >= '0' && r <= '9':
+		case r >= 0xC0 && r <= 0xD6, r >= 0xD8 && r <= 0xF6, r >= 0xF8 && r <= 0x2FF,
+			r >= 0x370 && r <= 0x37D, r >= 0x37F && r <= 0x1FFF, r >= 0x200C && r <= 0x200D,
+			r >= 0x2070 && r <= 0x218F, r >= 0x2C00 && r <= 0x2FEF, r >= 0x3001 && r <= 0xD7FF,
+			r >= 0xF900 && r <= 0xFDCF, r >= 0xFDF0 && r <= 0xFFFD, r >= 0x10000 && r <= 0xEFFFF:
+		case i > 0 && (r == 0xB7 || r >= 0x300 && r <= 0x36F || r >= 0x203F && r <= 0x2040):
+		default:
+			return false
+		}
+	}
+	return true
+}
+
+// uniqueTerms returns ts without repeats, in first-seen order.
+func uniqueTerms(ts []Term) []Term {
+	if len(ts) < 2 {
+		return ts
+	}
+	seen := make(map[string]bool, len(ts))
+	out := make([]Term, 0, len(ts))
+	for _, t := range ts {
+		if k := t.TermKey(); !seen[k] {
+			seen[k] = true
+			out = append(out, t)
+		}
+	}
+	return out
 }
 
 // termList names terms in an error message.
@@ -108,8 +156,7 @@ func termList(ts []Term) string {
 // annotationsOf returns the annotations of the result produced for one
 // solution: per declaration, the binding of its variable, or its default
 // values when the solution leaves the variable unbound. row is nil for a
-// result without a solution (an ASK validator, a query that failed to run),
-// which binds nothing. The result is sorted by property and value and holds
+// result without a solution (an ASK validator), which binds nothing. The result is sorted by property and value and holds
 // each pair once, as the triples of an RDF report would.
 func annotationsOf(decls []ResultAnnotation, row map[string]Term) []Annotation {
 	if len(decls) == 0 {
@@ -123,34 +170,27 @@ func annotationsOf(decls []ResultAnnotation, row map[string]Term) []Annotation {
 	for i := range decls {
 		d := &decls[i]
 		if v, ok := row[d.VarName]; ok && d.VarName != "" && !v.IsNone() {
-			out = appendAnnotation(out, d.Property, v)
+			out = append(out, Annotation{Property: d.Property, Value: v})
 			continue
 		}
 		for _, v := range d.Defaults {
-			out = appendAnnotation(out, d.Property, v)
+			out = append(out, Annotation{Property: d.Property, Value: v})
 		}
 	}
 	if len(out) == 0 {
 		return nil
 	}
-	slices.SortFunc(out, func(a, b Annotation) int {
+	// Sort, then drop repeats (two declarations of one property can yield
+	// the same pair): O(n log n) in the declared values, where a scan per
+	// append was quadratic in what a shapes graph may declare.
+	cmp := func(a, b Annotation) int {
 		if c := strings.Compare(a.Property.Value(), b.Property.Value()); c != 0 {
 			return c
 		}
 		return strings.Compare(a.Value.TermKey(), b.Value.TermKey())
-	})
-	return out
-}
-
-// appendAnnotation appends (p, v) unless out already holds it. A result has a
-// handful of annotations, so a scan is cheaper than a set.
-func appendAnnotation(out []Annotation, p, v Term) []Annotation {
-	for _, a := range out {
-		if a.Property.Equal(p) && a.Value.Equal(v) {
-			return out
-		}
 	}
-	return append(out, Annotation{Property: p, Value: v})
+	slices.SortFunc(out, cmp)
+	return slices.CompactFunc(out, func(a, b Annotation) bool { return cmp(a, b) == 0 })
 }
 
 // illFormedAnnotations checks the result annotations declared by the SPARQL
@@ -175,8 +215,13 @@ func illFormedAnnotations(g *Graph, s *Shape, seen map[string]bool) []error {
 		case *SPARQLConstraint:
 			check(c.Node, "the sh:sparql constraint", "shape", s.ID)
 		case *SPARQLComponentConstraint:
-			if c.Validator != nil {
-				check(c.Validator.Node, "the validator", "constraint component", c.ComponentNode)
+			// Every validator of the component, not only the one this shape
+			// selected: the shapes graph is ill-formed either way, and a
+			// property shape would otherwise never report its node validator.
+			for _, pred := range []string{"validator", "nodeValidator", "propertyValidator"} {
+				for _, v := range g.Objects(c.ComponentNode, IRI(SH+pred)) {
+					check(v, "the sh:"+pred, "constraint component", c.ComponentNode)
+				}
 			}
 		}
 	}
