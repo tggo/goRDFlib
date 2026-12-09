@@ -416,33 +416,45 @@ func evalAggregation(ec *evalCtx, g *rdflibgo.Graph, q *ParsedQuery, solutions [
 	groups := make(map[string]*group)
 	var order []string
 
+	// A group's key is the TermKey of each GROUP BY value, prefixed with its
+	// length, built in one buffer: the map lookup with string(key) does not
+	// allocate, so only a new group pays for its key and its bindings.
+	vals := make([]rdflibgo.Term, len(q.GroupBy))
+	var key []byte
 	for _, s := range solutions {
 		if ec.stop() {
 			return nil
 		}
-		var keyParts []string
-		keyBinds := make(map[string]rdflibgo.Term)
+		key = key[:0]
 		for i, gExpr := range q.GroupBy {
-			val := evalExprWithGraph(ec, gExpr, s, q.Prefixes, g, q.NamedGraphs)
-			if val != nil {
-				keyParts = append(keyParts, val.N3())
-			} else {
-				keyParts = append(keyParts, "")
+			vals[i] = evalExprWithGraph(ec, gExpr, s, q.Prefixes, g, q.NamedGraphs)
+			k := ""
+			if vals[i] != nil {
+				k = term.TermKey(vals[i])
 			}
-			if ve, ok := gExpr.(*VarExpr); ok && val != nil {
-				keyBinds[ve.Name] = val
-			}
-			// Check if this GROUP BY expr has an AS alias
-			if val != nil && i < len(q.GroupByAliases) && q.GroupByAliases[i] != "" {
-				keyBinds[q.GroupByAliases[i]] = val
-			}
+			key = strconv.AppendInt(key, int64(len(k)), 10)
+			key = append(key, ':')
+			key = append(key, k...)
 		}
-		k := strings.Join(keyParts, "|")
-		if _, exists := groups[k]; !exists {
-			groups[k] = &group{keyBinds: keyBinds}
+		grp, exists := groups[string(key)]
+		if !exists {
+			keyBinds := make(map[string]rdflibgo.Term, len(q.GroupBy))
+			for i, gExpr := range q.GroupBy {
+				val := vals[i]
+				if ve, ok := gExpr.(*VarExpr); ok && val != nil {
+					keyBinds[ve.Name] = val
+				}
+				// Check if this GROUP BY expr has an AS alias
+				if val != nil && i < len(q.GroupByAliases) && q.GroupByAliases[i] != "" {
+					keyBinds[q.GroupByAliases[i]] = val
+				}
+			}
+			grp = &group{keyBinds: keyBinds}
+			k := string(key)
+			groups[k] = grp
 			order = append(order, k)
 		}
-		groups[k].members = append(groups[k].members, s)
+		grp.members = append(grp.members, s)
 	}
 
 	// Empty input with aggregates but no explicit GROUP BY → one empty group
@@ -992,8 +1004,13 @@ func evalGraphPattern(ec *evalCtx, g *rdflibgo.Graph, gp *GraphPattern, prefixes
 			initBindings := map[string]rdflibgo.Term{varName: graphURI}
 			inner := evalPatternWithBindings(ec, namedG, gp.Pattern, initBindings, prefixes, namedGraphs)
 			for _, b := range inner {
-				nb := copyBindings(b)
-				nb[varName] = graphURI
+				// A row the inner pattern evaluated with the graph name
+				// substituted already binds it to this graph.
+				nb := b
+				if _, ok := b[varName]; !ok {
+					nb = copyBindings(b)
+					nb[varName] = graphURI
+				}
 				results = append(results, nb)
 				if ec.produced(1) {
 					return nil

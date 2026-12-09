@@ -84,8 +84,13 @@ func evalGraphPatternPreBound(ec *evalCtx, gp *GraphPattern, pre map[string]rdfl
 			if !isCompatible(b, nameRow) {
 				continue // the pattern bound the graph variable to another term
 			}
-			nb := copyBindings(b)
-			nb[varName] = graphURI
+			// isCompatible held, so a row that binds the variable binds it
+			// to this graph.
+			nb := b
+			if _, ok := b[varName]; !ok {
+				nb = copyBindings(b)
+				nb[varName] = graphURI
+			}
 			results = append(results, nb)
 			if ec.produced(1) {
 				return nil
