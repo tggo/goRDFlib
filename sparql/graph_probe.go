@@ -33,7 +33,9 @@ func newGraphProbe(ec *evalCtx, p Pattern, bindings map[string]rdflibgo.Term, pr
 	for _, tp := range requiredTriples(ec, p, nil) {
 		// A path may match without a triple (p* from a node to itself), and
 		// a triple term with variables is matched by matchTripleTermPattern,
-		// not by lookup: neither is required to have a match.
+		// not by lookup: neither is required to have a match. "<<(" without
+		// the space the evaluator tests for is deliberately broader: it only
+		// leaves more patterns unprobed.
 		if tp.PredicatePath != nil || strings.HasPrefix(tp.Subject, "<<(") || strings.HasPrefix(tp.Object, "<<(") {
 			continue
 		}
@@ -105,6 +107,17 @@ func (gp *graphProbe) excludes(ec *evalCtx, g *rdflibgo.Graph) bool {
 			}
 			found = n > 0
 		} else {
+			// A store that cannot count answers with a lookup, a round trip
+			// for some backends, paid per named graph and again per row
+			// when a GRAPH is re-evaluated. Those lookups share the path
+			// probes' allowance; once it is spent the graph is evaluated
+			// instead, which gives the same answers (the probe only skips).
+			if ec != nil {
+				if ec.probeSteps > probeAllowance(ec) {
+					return false
+				}
+				ec.probeSteps += graphLookupSteps
+			}
 			for _, err := range g.Triples(ec.context(), pat.Subject, pat.Predicate, pat.Object) {
 				if err != nil {
 					ec.fail(err)
@@ -120,6 +133,11 @@ func (gp *graphProbe) excludes(ec *evalCtx, g *rdflibgo.Graph) bool {
 	}
 	return false
 }
+
+// graphLookupSteps is what one graph probe lookup on a store without
+// cardinalities costs against probeAllowance, in path traversal steps: a
+// lookup is a store query where a step is an index read.
+const graphLookupSteps = 64
 
 // skipGraph tells graphProbeHook about a graph the probe excludes.
 func skipGraph() bool {
