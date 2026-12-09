@@ -195,6 +195,11 @@ func (idx index) delete(k1, k2, k3 string) {
 
 // add inserts a triple unless it is already present.
 func (x *tripleIndex) add(t term.Triple) {
+	if l, isLit := t.Object.(term.Literal); isLit {
+		// A transient literal (a SPARQL string function's value) has no
+		// cached key; the index reads it on every lookup, so cache it now.
+		t.Object = l.Keyed()
+	}
 	sk, pk, ok := term.TermKey(t.Subject), term.TermKey(t.Predicate), term.TermKey(t.Object)
 
 	if _, exists := x.spo.lookup(sk, pk, ok); exists {

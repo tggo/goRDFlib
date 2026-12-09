@@ -10,7 +10,8 @@ package sparql
 // MINUS side evaluated once (rowIndex), and skipping the named graphs a
 // GRAPH pattern's required triples are missing from (graphProbe), and joining a
 // GRAPH ?g side evaluated once when substituting rows would cost more
-// (graphJoin). Tests turn them off
+// (graphJoin), and string function results without a cached key
+// (newStringLiteral). Tests turn them off
 // to compare an optimised evaluation with the plain one
 // (TestOptimisationsDoNotChangeAnswers); nothing else writes them, so they are
 // read without synchronisation and must only be changed by a test that runs
@@ -25,6 +26,9 @@ var (
 	offRowIndex          bool
 	offGraphProbe        bool
 	offGraphJoinOnce     bool
+	// offTransientLiterals makes string functions build keyed literals
+	// (newStringLiteral) instead of transient ones.
+	offTransientLiterals bool
 )
 
 // graphJoinOnceHook, when set, is called when a GRAPH ?g join side switches

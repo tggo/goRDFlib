@@ -167,10 +167,16 @@ func NewURIRefWithBase(value, base string) (URIRef, error) {
 }
 func NewBNode(id ...string) BNode                         { return term.NewBNode(id...) }
 func NewLiteral(value any, opts ...LiteralOption) Literal { return term.NewLiteral(value, opts...) }
-func NewVariable(name string) Variable                    { return term.NewVariable(name) }
-func WithLang(lang string) LiteralOption                  { return term.WithLang(lang) }
-func WithDir(dir string) LiteralOption                    { return term.WithDir(dir) }
-func WithDatatype(dt URIRef) LiteralOption                { return term.WithDatatype(dt) }
+
+// NewTransientLiteral is NewLiteral without a cached TermKey, for values
+// tested once and dropped; see term.NewTransientLiteral.
+func NewTransientLiteral(value any, opts ...LiteralOption) Literal {
+	return term.NewTransientLiteral(value, opts...)
+}
+func NewVariable(name string) Variable     { return term.NewVariable(name) }
+func WithLang(lang string) LiteralOption   { return term.WithLang(lang) }
+func WithDir(dir string) LiteralOption     { return term.WithDir(dir) }
+func WithDatatype(dt URIRef) LiteralOption { return term.WithDatatype(dt) }
 func NewTripleTerm(s Subject, p URIRef, o Term) TripleTerm {
 	return term.NewTripleTerm(s, p, o)
 }

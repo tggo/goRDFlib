@@ -176,16 +176,29 @@ func termString(t rdflibgo.Term) string {
 }
 
 // stringResult creates a literal preserving language/datatype from the source term.
+//
+// The result is transient (no cached TermKey): a string function's value is
+// mostly tested once in a FILTER and dropped, and building its key was a
+// tenth of what a string FILTER over a large graph allocated (issue #98).
 func stringResult(s string, source rdflibgo.Term) rdflibgo.Literal {
 	if l, ok := source.(rdflibgo.Literal); ok {
 		if lang := l.Language(); lang != "" {
-			return rdflibgo.NewLiteral(s, rdflibgo.WithLang(lang))
+			return newStringLiteral(s, rdflibgo.WithLang(lang))
 		}
 		if dt := l.Datatype(); dt != rdflibgo.XSDString {
-			return rdflibgo.NewLiteral(s, rdflibgo.WithDatatype(dt))
+			return newStringLiteral(s, rdflibgo.WithDatatype(dt))
 		}
 	}
-	return rdflibgo.NewLiteral(s)
+	return newStringLiteral(s)
+}
+
+// newStringLiteral builds a string function's result: transient, unless
+// offTransientLiterals is set for the differential test.
+func newStringLiteral(s string, opts ...rdflibgo.LiteralOption) rdflibgo.Literal {
+	if offTransientLiterals {
+		return rdflibgo.NewLiteral(s, opts...)
+	}
+	return rdflibgo.NewTransientLiteral(s, opts...)
 }
 
 // isStringLiteral checks if a term is a string-type literal (plain, xsd:string, or lang-tagged).

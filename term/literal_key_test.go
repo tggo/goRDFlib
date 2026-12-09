@@ -94,3 +94,49 @@ func FuzzLiteralKey(f *testing.F) {
 		}
 	})
 }
+
+// A transient literal is the same term as NewLiteral's: equal, with the same
+// N3, TermKey and parts; only the cached key is missing.
+func FuzzTransientLiteralMatchesNewLiteral(f *testing.F) {
+	f.Add("plain", "", "", "")
+	f.Add(`q"\`+"\t\r", "en", "rtl", "")
+	f.Add("x\ny", "", "", "")
+	f.Add("42", "", "", XSDInteger.Value())
+	f.Add("v", "EN-gb", "", "")
+	f.Fuzz(func(t *testing.T, lex, lang, dir, dt string) {
+		var opts []LiteralOption
+		if lang != "" {
+			opts = append(opts, WithLang(lang), WithDir(dir))
+		}
+		if dt != "" {
+			opts = append(opts, WithDatatype(NewURIRefUnsafe(dt)))
+		}
+		keyed, tr := NewLiteral(lex, opts...), NewTransientLiteral(lex, opts...)
+		if tr.key != "" {
+			t.Fatal("a transient literal has a cached key")
+		}
+		if !keyed.Equal(tr) || !tr.Equal(keyed) {
+			t.Fatalf("not Equal: %v / %v", keyed, tr)
+		}
+		if TermKey(keyed) != TermKey(tr) || keyed.N3() != tr.N3() {
+			t.Fatalf("TermKey/N3 differ: %q %q / %q %q", TermKey(keyed), keyed.N3(), TermKey(tr), tr.N3())
+		}
+		if keyed.Lexical() != tr.Lexical() || keyed.Language() != tr.Language() || keyed.Dir() != tr.Dir() || keyed.Datatype() != tr.Datatype() {
+			t.Fatal("parts differ")
+		}
+		if !keyed.Eq(tr) && keyed.Eq(keyed) {
+			t.Fatal("value equality differs")
+		}
+	})
+}
+
+func TestKeyedCachesTheKey(t *testing.T) {
+	tr := NewTransientLiteral("x", WithLang("en"))
+	k := tr.Keyed()
+	if k.key == "" || k.key != TermKey(NewLiteral("x", WithLang("en"))) || !k.Equal(tr) {
+		t.Fatalf("Keyed = %#v", k)
+	}
+	if n := NewLiteral("y"); n.Keyed() != n {
+		t.Fatal("Keyed changed a keyed literal")
+	}
+}

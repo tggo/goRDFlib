@@ -195,3 +195,20 @@ func BenchmarkMemoryStoreTriples(b *testing.B) {
 		s.Triples(b.Context(), term.TriplePattern{Subject: sub}, nil)(func(term.Triple, error) bool { return true })
 	}
 }
+
+// A transient literal is stored keyed, so index lookups read a cached key.
+func TestMemoryStoreKeysTransientLiterals(t *testing.T) {
+	s := NewMemoryStore()
+	subj, pred := term.NewURIRefUnsafe("http://e/s"), term.NewURIRefUnsafe("http://e/p")
+	if err := s.Add(t.Context(), term.Triple{Subject: subj, Predicate: pred, Object: term.NewTransientLiteral("v")}, nil); err != nil {
+		t.Fatal(err)
+	}
+	for tr, err := range s.Triples(t.Context(), term.TriplePattern{}, nil) {
+		if err != nil {
+			t.Fatal(err)
+		}
+		if l := tr.Object.(term.Literal); l != l.Keyed() {
+			t.Error("the stored literal has no cached key")
+		}
+	}
+}

@@ -915,6 +915,12 @@ The `store.Store` interface (13 methods) has four in-repo implementations plus o
 - `URIRef`/`BNode` store only their key; the value is `key[2:]`. One string
   per term, 16-byte struct. Never build one as a struct literal without the
   key — `Defrag` did, and its result had `TermKey == ""` (a store wildcard).
+- `NewTransientLiteral` (#98) builds a literal without the cached key; SPARQL
+  string functions return one (`newStringLiteral`, toggle
+  `offTransientLiterals`), -19% allocations on a string FILTER. It is
+  `Equal`/`TermKey`-identical to `NewLiteral`'s but **not `==`**: never
+  compare terms with `==` or key a map by `Term`. MemoryStore keys it on
+  insert (`Literal.Keyed`). Guard: `FuzzTransientLiteralMatchesNewLiteral`.
 - `Literal` caches its key (`literalKey`, one allocation, held to `"L:"+N3`
   by `FuzzLiteralKey`); an unescaped lexical form is a substring of it, so a
   large WKT literal is held once. A multi-line one is still held twice (the

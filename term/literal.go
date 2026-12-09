@@ -84,6 +84,38 @@ func WithDatatype(dt URIRef) LiteralOption {
 // If WithLang is set, the datatype is forced to rdf:langString.
 // Ported from: rdflib.term.Literal.__new__
 func NewLiteral(value any, opts ...LiteralOption) Literal {
+	lit := buildLiteral(value, opts)
+	lit.key = literalKey(lit)
+	lit.lexical = shareLexical(lit.key, lit.lexical)
+	return lit
+}
+
+// NewTransientLiteral is NewLiteral without building the literal's TermKey,
+// for a value that is usually tested or compared once and dropped, such as
+// the result of a SPARQL string function inside a FILTER (issue #98). The
+// literal is the same term as NewLiteral's: Equal, N3 and TermKey agree, but
+// TermKey builds the key on every call instead of returning a cached one, so
+// a literal that is stored, indexed or hashed repeatedly should come from
+// NewLiteral. It is not comparable with == to a NewLiteral literal (the
+// cached key is a field); compare terms with Equal or TermKey.
+func NewTransientLiteral(value any, opts ...LiteralOption) Literal {
+	return buildLiteral(value, opts)
+}
+
+// Keyed returns l with its TermKey cached, as NewLiteral builds it; l itself
+// when it already has one. A store that keeps literals should keep keyed
+// ones, since it reads their keys on every lookup.
+func (l Literal) Keyed() Literal {
+	if l.key != "" {
+		return l
+	}
+	l.key = literalKey(l)
+	l.lexical = shareLexical(l.key, l.lexical)
+	return l
+}
+
+// buildLiteral is NewLiteral before the key.
+func buildLiteral(value any, opts []LiteralOption) Literal {
 	var lit Literal
 
 	lit.lexical, lit.datatype = goToLexical(value)
@@ -104,9 +136,6 @@ func NewLiteral(value any, opts ...LiteralOption) Literal {
 	} else {
 		lit.dir = ""
 	}
-
-	lit.key = literalKey(lit)
-	lit.lexical = shareLexical(lit.key, lit.lexical)
 	return lit
 }
 

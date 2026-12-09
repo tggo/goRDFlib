@@ -147,9 +147,9 @@ func fnSameTerm(a []rdflibgo.Term, _ map[string]string) rdflibgo.Term {
 func fnStr(a []rdflibgo.Term, _ map[string]string) rdflibgo.Term {
 	switch v := a[0].(type) {
 	case rdflibgo.URIRef:
-		return rdflibgo.NewLiteral(v.Value())
+		return newStringLiteral(v.Value()) // see stringResult
 	case rdflibgo.Literal:
-		return rdflibgo.NewLiteral(v.Lexical())
+		return newStringLiteral(v.Lexical())
 	}
 	return nil // §17.4.2.4: STR takes a literal or an IRI
 }
