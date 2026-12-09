@@ -198,6 +198,9 @@ func newStringLiteral(s string, opts ...rdflibgo.LiteralOption) rdflibgo.Literal
 	if offTransientLiterals {
 		return rdflibgo.NewLiteral(s, opts...)
 	}
+	if transientLiteralHook != nil {
+		transientLiteralHook()
+	}
 	return rdflibgo.NewTransientLiteral(s, opts...)
 }
 

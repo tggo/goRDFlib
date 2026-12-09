@@ -31,6 +31,10 @@ var (
 	offTransientLiterals bool
 )
 
+// transientLiteralHook, when set, is called for every string function
+// result built without a cached key (newStringLiteral).
+var transientLiteralHook func()
+
 // graphJoinOnceHook, when set, is called when a GRAPH ?g join side switches
 // from substituting rows to being evaluated once (graph_join.go).
 var graphJoinOnceHook func()

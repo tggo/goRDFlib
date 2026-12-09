@@ -269,6 +269,8 @@ func TestOptimisationsDoNotChangeAnswers(t *testing.T) {
 	rowIndexHook = func() { buckets++ }
 	graphProbeHook = func() { skipped++ }
 	graphJoinOnceHook = func() { graphOnce++ }
+	transient := 0
+	transientLiteralHook = func() { transient++ }
 	// A GRAPH ?g side switches to evaluated-once at its first row.
 	slack := graphOnceSlack
 	graphOnceSlack = 0
@@ -277,7 +279,7 @@ func TestOptimisationsDoNotChangeAnswers(t *testing.T) {
 	minRows := rowIndexMin
 	rowIndexMin = 1
 	defer func() {
-		pathProbeHook, joinRightSideHook, optionalRightSideHook, graphPreBoundHook, rowIndexHook, graphProbeHook, graphJoinOnceHook = nil, nil, nil, nil, nil, nil, nil
+		pathProbeHook, joinRightSideHook, optionalRightSideHook, graphPreBoundHook, rowIndexHook, graphProbeHook, graphJoinOnceHook, transientLiteralHook = nil, nil, nil, nil, nil, nil, nil, nil
 		rowIndexMin, graphOnceSlack = minRows, slack
 	}()
 	n := 600
@@ -336,6 +338,9 @@ func TestOptimisationsDoNotChangeAnswers(t *testing.T) {
 		}
 	}
 	t.Logf("compared %d random queries (%d with rows), %d path probes, %d joins with their right side evaluated once or substituted (%d of them OPTIONALs, %d pre-bound), %d pre-bound GRAPH patterns, %d bucket lookups, %d named graphs skipped, %d GRAPH sides joined once", compared, nonEmpty, probes, joins, optionals, preBoundOptionals, graphs, buckets, skipped, graphOnce)
+	if transient < n/10 {
+		t.Errorf("only %d transient string literals were built: the generator no longer exercises newStringLiteral", transient)
+	}
 	if graphOnce < n/50 {
 		t.Errorf("only %d GRAPH ?g join sides switched to evaluated-once: the generator no longer exercises graphJoin", graphOnce)
 	}
