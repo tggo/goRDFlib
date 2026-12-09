@@ -267,6 +267,10 @@ The `store.Store` interface (13 methods) has four in-repo implementations plus o
   hand transcriptions (`w3c_protocol_test.go`, `w3c_gsp_test.go`; four GSP
   manifest defects are worked around and commented). `http-rdf-update` is
   deprecated upstream and keeps those defects at the newer pin.
+- `WithMaxResultRows`: SELECT gets `LIMIT n+1`; CONSTRUCT/DESCRIBE cannot
+  (many solutions give one triple, PR #99), so without `WithMaxSolutions`
+  they get a budget of `graphSolutionsPerTriple` (64) x n solutions, 422 over
+  it. Guard: `TestMaxResultRowsBoundsGraphWork`.
 - Status decisions: 500 when the store fails (query, update, GSP; GSP GET
   serializes into a buffer first, so never a truncated 200); 400 for
   `sparql.ErrUpdateRejected`; 422 for `WithMaxResultRows` (fail, never truncate), 503
@@ -740,6 +744,28 @@ The `store.Store` interface (13 methods) has four in-repo implementations plus o
   case LIMIT pushdown cannot help and only the budget bounds.
 - Guards: `TestLimitStopsCrossProduct` (allocation bound, not timing),
   `TestLimitPushdownRowsAreSolutions`, `TestMaxSolutions` (sparql and endpoint).
+
+### sparql/ hash joins, graph probes, GROUP BY keys (PRs #93-#95)
+- `rowIndex` (`row_index.go`) buckets a side evaluated once by the
+  variables **every** row binds; other shared variables are still checked
+  per candidate. A set of key variables is bucketed on its **second** ask
+  (one left row pays nothing) and at most `rowIndexMaxMasks` (8) sets are
+  bucketed, so memory stays a small multiple of the side. Toggle
+  `offRowIndex`; the differential test sets `rowIndexMin = 1`.
+- `graphProbe` (`graph_probe.go`) skips a named graph missing a triple
+  pattern every solution needs (`requiredTriples`: BGP, both join sides,
+  FILTER/BIND inner, OPTIONAL/MINUS left; never UNION, paths, triple terms
+  with variables). A store error or a done context fails the query
+  (`ec.fail`), never "no match". On a store without cardinalities each
+  lookup costs `graphLookupSteps` against `probeAllowance`, the path probes'
+  budget. Guards: `TestGraphProbeKeepsEveryAnswer`,
+  `TestGraphProbePassesStoreErrors`, `TestGraphProbeLookupsAreBounded`.
+- The GROUP BY key is length-prefixed TermKeys; unbound and an expression
+  error are one value (`"0:"`). Guard: `TestGroupByMatchesReferenceGrouping`
+  (seeded, against a reference keyed by TermKeys).
+- `GRAPH ?g` returns a row unchanged when it already binds `?g`: rows are
+  never written after they are produced. A new place that writes into a row
+  must copy it first.
 
 ### sparql/ DESCRIBE and SERVICE
 - DESCRIBE (`describe.go`): `Result{Type: "DESCRIBE", Graph}`, the union of the
