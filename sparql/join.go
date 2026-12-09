@@ -33,8 +33,8 @@ type joinSide struct {
 	// free describes an expression-free right side, which takes a row's
 	// values by substitution; nil otherwise.
 	free *rightSide
-	// once holds the right side's solutions once evaluated is set.
-	once      []map[string]rdflibgo.Term
+	// once indexes the right side's solutions once evaluated is set.
+	once      *rowIndex
 	evaluated bool
 }
 
@@ -69,8 +69,8 @@ func (j *joinSide) rows(lb map[string]rdflibgo.Term) (rows []map[string]rdflibgo
 		return evalPatternPreBound(j.ec, j.g, j.pattern, lb, j.prefixes, j.namedGraphs), false
 	}
 	if !j.evaluated {
-		j.once = evalPattern(j.ec, j.g, j.pattern, j.prefixes, j.namedGraphs)
+		j.once = newRowIndex(evalPattern(j.ec, j.g, j.pattern, j.prefixes, j.namedGraphs))
 		j.evaluated = true
 	}
-	return j.once, true
+	return j.once.candidates(lb, nil), true
 }
