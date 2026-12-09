@@ -251,7 +251,7 @@ func TestOptimisationsDoNotChangeAnswers(t *testing.T) {
 	g := optGraph(t)
 	root := map[string]term.Term{"this": term.NewURIRefUnsafe("http://example.org/root")}
 	defer setOpts(false)
-	probes, joins, optionals, preBoundOptionals, graphs := 0, 0, 0, 0, 0
+	probes, joins, optionals, preBoundOptionals, graphs, skipped := 0, 0, 0, 0, 0, 0
 	pathProbeHook = func() { probes++ }
 	joinRightSideHook = func() { joins++ }
 	optionalRightSideHook = func(preBound bool) {
@@ -261,8 +261,9 @@ func TestOptimisationsDoNotChangeAnswers(t *testing.T) {
 		}
 	}
 	graphPreBoundHook = func() { graphs++ }
+	graphProbeHook = func() { skipped++ }
 	defer func() {
-		pathProbeHook, joinRightSideHook, optionalRightSideHook, graphPreBoundHook = nil, nil, nil, nil
+		pathProbeHook, joinRightSideHook, optionalRightSideHook, graphPreBoundHook, graphProbeHook = nil, nil, nil, nil, nil
 	}()
 	n := 600
 	if testing.Short() {
@@ -319,7 +320,7 @@ func TestOptimisationsDoNotChangeAnswers(t *testing.T) {
 			t.Errorf("plain engine, query %d: pre-bound (%d rows) vs textual (%d rows)\n%s", i, len(b), len(d), q)
 		}
 	}
-	t.Logf("compared %d random queries (%d with rows), %d path probes, %d joins with their right side evaluated once or substituted (%d of them OPTIONALs, %d pre-bound), %d pre-bound GRAPH patterns", compared, nonEmpty, probes, joins, optionals, preBoundOptionals, graphs)
+	t.Logf("compared %d random queries (%d with rows), %d path probes, %d joins with their right side evaluated once or substituted (%d of them OPTIONALs, %d pre-bound), %d pre-bound GRAPH patterns, %d named graphs skipped", compared, nonEmpty, probes, joins, optionals, preBoundOptionals, graphs, skipped)
 	if probes < n/10 {
 		t.Errorf("only %d path probes ran: the generator no longer exercises them", probes)
 	}
@@ -334,6 +335,9 @@ func TestOptimisationsDoNotChangeAnswers(t *testing.T) {
 	}
 	if graphs < n/20 {
 		t.Errorf("only %d GRAPH patterns were evaluated on the pre-bound path: the generator no longer exercises it", graphs)
+	}
+	if skipped < n/10 {
+		t.Errorf("only %d named graphs were skipped by a graphProbe: the generator no longer exercises it", skipped)
 	}
 	if compared < n/3 || nonEmpty < compared/5 {
 		t.Errorf("only %d of %d queries compared, %d with rows: the generator is too weak", compared, n, nonEmpty)

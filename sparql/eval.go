@@ -978,10 +978,14 @@ func evalGraphPattern(ec *evalCtx, g *rdflibgo.Graph, gp *GraphPattern, prefixes
 	if isVar {
 		// GRAPH ?g { ... } — iterate over all named graphs
 		varName := graphName[1:]
+		probe := newGraphProbe(ec, gp.Pattern, nil, prefixes)
 		var results []map[string]rdflibgo.Term
 		for name, namedG := range namedGraphs {
 			if ec.poll() {
 				return nil
+			}
+			if probe.excludes(ec, namedG) {
+				continue
 			}
 			graphURI := rdflibgo.NewURIRefUnsafe(name)
 			// Push graph binding into inner pattern evaluation
