@@ -409,3 +409,32 @@ func TestReadAndWriteHelpers(t *testing.T) {
 		t.Fatalf("Read: err %v, len %d", err, n)
 	}
 }
+
+// WithMaxResultRows alone still bounds the work of a CONSTRUCT or DESCRIBE:
+// they cannot take a LIMIT, so they get a solution budget. The template
+// below gives one triple, so only the budget can refuse it; before the budget
+// the whole cross product was built and answered 200.
+func TestMaxResultRowsBoundsGraphWork(t *testing.T) {
+	ds := fixture()
+	for i := range 60 {
+		ds.Default.Add(t.Context(), iri(fmt.Sprintf("%sr%d", ex, i)), iri(ex+"q"), term.NewLiteral(i))
+	}
+	const q = `CONSTRUCT { <http://example.org/a> <http://example.org/b> <http://example.org/c> } WHERE { ?a ?b ?c . ?d ?e ?f }`
+	ts, _ := serve(t, ds, endpoint.WithMaxResultRows(2))
+	r := get(t, ts.URL, url.Values{"query": {q}}, "Accept", "application/n-triples")
+	wantStatus(t, r, http.StatusUnprocessableEntity)
+	if !strings.Contains(r.body, "WithMaxResultRows(2)") || !strings.Contains(r.body, "WithMaxSolutions") {
+		t.Errorf("body does not name the limit and the option that sets the budget: %s", r.body)
+	}
+	wantStatus(t, get(t, ts.URL, url.Values{"query": {`DESCRIBE ?a WHERE { ?a ?b ?c . ?d ?e ?f }`}}), http.StatusUnprocessableEntity)
+	// A small graph inside the budget is answered whole.
+	wantStatus(t, get(t, ts.URL, url.Values{"query": {`CONSTRUCT { <http://example.org/a> <http://example.org/b> ?c } WHERE { <http://example.org/r1> ?b ?c }`}}, "Accept", "application/n-triples"), http.StatusOK)
+
+	// An explicit WithMaxSolutions replaces the budget.
+	ts2, _ := serve(t, ds, endpoint.WithMaxResultRows(2), endpoint.WithMaxSolutions(1_000_000))
+	r = get(t, ts2.URL, url.Values{"query": {q}}, "Accept", "application/n-triples")
+	wantStatus(t, r, http.StatusOK)
+	if n := strings.Count(strings.TrimSpace(r.body), "\n") + 1; n != 1 {
+		t.Errorf("%d triples, want 1:\n%s", n, r.body)
+	}
+}

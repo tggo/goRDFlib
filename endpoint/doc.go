@@ -125,9 +125,11 @@
 //
 // # Limits
 //
-//   - WithMaxResultRows fails (422) rather than truncates. The WHERE clause is
-//     still evaluated in full, so it bounds response size, not evaluation
-//     memory; use WithQueryTimeout for that.
+//   - WithMaxResultRows fails (422) rather than truncates. A SELECT gets
+//     LIMIT n+1; a CONSTRUCT or DESCRIBE without WithMaxSolutions gets a
+//     budget of 64n solutions. With ORDER BY, DISTINCT or grouping a SELECT
+//     is still evaluated in full: bound that with WithMaxSolutions or
+//     WithQueryTimeout.
 //   - A single store call (a transitive path pushed down to the store) and an
 //     extension function are not interrupted by a timeout.
 //   - DESCRIBE answers with the Concise Bounded Description of each resource,

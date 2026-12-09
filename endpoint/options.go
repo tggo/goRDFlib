@@ -152,8 +152,10 @@ func WithMaxGraphBytes(n int64) Option { return func(c *config) { c.maxGraphByte
 // has no smaller LIMIT. Without ORDER BY, DISTINCT or grouping the engine then
 // stops evaluating the WHERE clause after n+1 solutions; with them it still
 // evaluates it in full, which is what WithMaxSolutions bounds. CONSTRUCT and
-// DESCRIBE evaluate their WHERE clause in full, since many solutions can give
-// the same triple, and are refused once the graph is built.
+// DESCRIBE cannot take a LIMIT (many solutions can give the same triple, so
+// it would cut the graph short): without WithMaxSolutions they get a budget
+// of 64n solutions instead, and over it, or over n triples, they fail with
+// 422.
 func WithMaxResultRows(n int) Option { return func(c *config) { c.maxResultRows = n } }
 
 // WithMaxSolutions bounds the work of every query and update to n

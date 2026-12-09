@@ -5,6 +5,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"math"
 	"net/http"
 	"strconv"
 	"strings"
@@ -89,8 +90,23 @@ func (x *exchange) query(req *protocolRequest) error {
 
 	ctx, cancel := h.cfg.evalContext(x.r.Context(), h.cfg.queryTimeout)
 	defer cancel()
+	graphBudget := 0
+	if (q.Type == "CONSTRUCT" || q.Type == "DESCRIBE") && maxRows > 0 && h.cfg.maxSolutions <= 0 {
+		// Without a LIMIT pushed down, a CONSTRUCT or DESCRIBE would build
+		// its whole graph before the triple count could refuse it, so
+		// WithMaxResultRows alone would bound the response but not the
+		// memory spent on it. This budget keeps that bound; an explicit
+		// WithMaxSolutions replaces it.
+		graphBudget = graphSolutionBudget(maxRows)
+		ctx = sparql.WithMaxSolutions(ctx, graphBudget)
+	}
 	res, err := x.evaluate(ctx, &q, req, base)
 	if err != nil {
+		if graphBudget > 0 && errors.Is(err, sparql.ErrTooManySolutions) {
+			return httpErr(http.StatusUnprocessableEntity,
+				fmt.Errorf("%w: building this graph took more than %d solutions, the budget WithMaxResultRows(%d) allows a CONSTRUCT or DESCRIBE; narrow the query, or set WithMaxSolutions to choose the budget",
+					ErrTooManyRows, graphBudget, maxRows))
+		}
 		return err
 	}
 
@@ -317,6 +333,22 @@ func serviceError(err error) error {
 		return httpErr(http.StatusBadGateway, err)
 	}
 	return nil
+}
+
+// graphSolutionsPerTriple is how many solutions a CONSTRUCT or DESCRIBE may
+// build per triple WithMaxResultRows allows, when WithMaxSolutions is not
+// set. Solutions often repeat triples (every ?x of a team gives the team's
+// one triple), so the factor is generous; going over it is a 422, never a
+// truncated graph.
+const graphSolutionsPerTriple = 64
+
+// graphSolutionBudget is the WithMaxSolutions budget a CONSTRUCT or DESCRIBE
+// gets from WithMaxResultRows(maxRows) alone.
+func graphSolutionBudget(maxRows int) int {
+	if maxRows > math.MaxInt/graphSolutionsPerTriple {
+		return math.MaxInt
+	}
+	return maxRows * graphSolutionsPerTriple
 }
 
 func tooManySolutions(err error) error {
