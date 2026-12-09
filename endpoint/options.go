@@ -148,10 +148,12 @@ func WithMaxGraphBytes(n int64) Option { return func(c *config) { c.maxGraphByte
 // being sent. The result is never truncated: a silently incomplete answer is
 // indistinguishable from a complete one. n <= 0 (the default) means no limit.
 //
-// For SELECT and CONSTRUCT the limit is pushed into the query as LIMIT n+1
-// when the query has no smaller LIMIT. Without ORDER BY, DISTINCT or grouping
-// the engine then stops evaluating the WHERE clause after n+1 solutions; with
-// them it still evaluates it in full, which is what WithMaxSolutions bounds.
+// For SELECT the limit is pushed into the query as LIMIT n+1 when the query
+// has no smaller LIMIT. Without ORDER BY, DISTINCT or grouping the engine then
+// stops evaluating the WHERE clause after n+1 solutions; with them it still
+// evaluates it in full, which is what WithMaxSolutions bounds. CONSTRUCT and
+// DESCRIBE evaluate their WHERE clause in full, since many solutions can give
+// the same triple, and are refused once the graph is built.
 func WithMaxResultRows(n int) Option { return func(c *config) { c.maxResultRows = n } }
 
 // WithMaxSolutions bounds the work of every query and update to n
