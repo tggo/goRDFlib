@@ -894,11 +894,11 @@ func evalPattern(ec *evalCtx, g *rdflibgo.Graph, pattern Pattern, prefixes map[s
 		// the right side included, and a constant is not a variable the two
 		// sides can share: { MINUS { ?this ex:p ?o } } removes nothing from
 		// the empty solution, exactly as { MINUS { ex:root ex:p ?o } } does.
-		right := minusRight(ec, g, p.Right, ec.pre, prefixes, namedGraphs)
+		right := newRowIndex(minusRight(ec, g, p.Right, ec.pre, prefixes, namedGraphs))
 		var result []map[string]rdflibgo.Term
 		for _, lb := range left {
 			excluded := false
-			for _, rb := range right {
+			for _, rb := range right.candidates(lb, ec.pre) {
 				if ec.stop() {
 					return nil
 				}
@@ -1036,7 +1036,7 @@ func minusCompatibleExcept(a, b, pre map[string]rdflibgo.Term) bool {
 		if !ok {
 			continue
 		}
-		if va.N3() != vb.N3() {
+		if term.TermKey(va) != term.TermKey(vb) {
 			return false
 		}
 		if _, constant := pre[k]; !constant {
@@ -1051,7 +1051,7 @@ func minusCompatible(a, b map[string]rdflibgo.Term) bool {
 	for k, va := range a {
 		if vb, ok := b[k]; ok {
 			shared = true
-			if va.N3() != vb.N3() {
+			if term.TermKey(va) != term.TermKey(vb) {
 				return false
 			}
 		}
@@ -1176,19 +1176,20 @@ func evalPatternPreBound(ec *evalCtx, g *rdflibgo.Graph, pattern Pattern, pre ma
 		if len(left) == 0 {
 			return nil
 		}
-		var right []map[string]rdflibgo.Term
+		var right *rowIndex
 		once := !offPreBoundJoinSubst && (len(left) == 1 || !callsVolatileFunction(p.Right))
 		if once {
-			right = evalPatternPreBound(ec, g, p.Right, pre, prefixes, namedGraphs)
+			right = newRowIndex(evalPatternPreBound(ec, g, p.Right, pre, prefixes, namedGraphs))
 		}
 		for _, lb := range left {
 			if ec.stop() {
 				return nil
 			}
+			rows := right
 			if !once {
-				right = evalPatternPreBound(ec, g, p.Right, pre, prefixes, namedGraphs)
+				rows = &rowIndex{rows: evalPatternPreBound(ec, g, p.Right, pre, prefixes, namedGraphs)}
 			}
-			for _, rb := range right {
+			for _, rb := range rows.candidates(lb, pre) {
 				if isCompatible(lb, rb) {
 					result = append(result, mergeBindings(lb, rb))
 					if ec.produced(1) {
@@ -1268,11 +1269,11 @@ func evalPatternPreBound(ec *evalCtx, g *rdflibgo.Graph, pattern Pattern, pre ma
 		if ec.poll() {
 			return nil
 		}
-		right := minusRight(ec, g, p.Right, pre, prefixes, namedGraphs)
+		right := newRowIndex(minusRight(ec, g, p.Right, pre, prefixes, namedGraphs))
 		var result []map[string]rdflibgo.Term
 		for _, lb := range left {
 			excluded := false
-			for _, rb := range right {
+			for _, rb := range right.candidates(lb, pre) {
 				if ec.stop() {
 					return nil
 				}
@@ -1935,12 +1936,14 @@ func copyBindings(b map[string]rdflibgo.Term) map[string]rdflibgo.Term {
 	return result
 }
 
+// isCompatible reports whether a and b agree on every variable both bind.
 func isCompatible(a, b map[string]rdflibgo.Term) bool {
+	if len(b) < len(a) {
+		a, b = b, a
+	}
 	for k, va := range a {
-		if vb, ok := b[k]; ok {
-			if va.N3() != vb.N3() {
-				return false
-			}
+		if vb, ok := b[k]; ok && term.TermKey(va) != term.TermKey(vb) {
+			return false
 		}
 	}
 	return true
