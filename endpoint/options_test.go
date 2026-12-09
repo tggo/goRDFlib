@@ -235,6 +235,62 @@ func TestMaxResultRows(t *testing.T) {
 	wantStatus(t, get(t, ts.URL, url.Values{"query": {`ASK { ?s ?p ?o }`}}), http.StatusOK)
 }
 
+// A CONSTRUCT or DESCRIBE builds its graph from every solution of its WHERE
+// clause, and many solutions can give the same triple. Twenty things are owned
+// by two teams, nineteen by teamA and the last by teamB, so a graph of the
+// teams has two triples, well under the limit of 5, but only the twentieth
+// solution gives teamB's. The answer is every triple or a 422, never a graph
+// built from the first solutions.
+func TestMaxResultRowsKeepsGraphsWhole(t *testing.T) {
+	ds := fixture()
+	for i := range 20 {
+		team := "teamA"
+		if i == 19 {
+			team = "teamB"
+		}
+		ds.Default.Add(t.Context(), iri(fmt.Sprintf("%sx%02d", ex, i)), iri(ex+"ownedBy"), iri(ex+team))
+	}
+	for _, team := range []string{"teamA", "teamB"} {
+		ds.Default.Add(t.Context(), iri(ex+team), iri(ex+"label"), term.NewLiteral(team))
+	}
+	ts, _ := serve(t, ds, endpoint.WithMaxResultRows(5))
+	const prefix = "PREFIX ex: <http://example.org/>\n"
+	for _, c := range []struct {
+		name, query string
+		want        []string
+	}{
+		{"CONSTRUCT, the distinct triple last", `CONSTRUCT { ?team a ex:Team } WHERE { ?x ex:ownedBy ?team } ORDER BY ?x`,
+			[]string{"<http://example.org/teamA>", "<http://example.org/teamB>"}},
+		{"CONSTRUCT", `CONSTRUCT { ?team a ex:Team } WHERE { ?x ex:ownedBy ?team }`,
+			[]string{"<http://example.org/teamA>", "<http://example.org/teamB>"}},
+		{"DESCRIBE, the distinct resource last", `DESCRIBE ?team WHERE { ?x ex:ownedBy ?team } ORDER BY ?x`,
+			[]string{`"teamA"`, `"teamB"`}},
+		{"the query's own LIMIT", `CONSTRUCT { ?team a ex:Team } WHERE { ?x ex:ownedBy ?team } ORDER BY ?x LIMIT 3`,
+			[]string{"<http://example.org/teamA>"}},
+	} {
+		t.Run(c.name, func(t *testing.T) {
+			r := get(t, ts.URL, url.Values{"query": {prefix + c.query}}, "Accept", "application/n-triples")
+			wantStatus(t, r, http.StatusOK)
+			lines := strings.Split(strings.TrimSpace(r.body), "\n")
+			if len(lines) != len(c.want) {
+				t.Fatalf("%d triples, want %d:\n%s", len(lines), len(c.want), r.body)
+			}
+			for _, w := range c.want {
+				if !strings.Contains(r.body, w) {
+					t.Errorf("no triple with %s:\n%s", w, r.body)
+				}
+			}
+		})
+	}
+	// A graph over the limit is still refused.
+	r := get(t, ts.URL, url.Values{"query": {prefix + `CONSTRUCT WHERE { ?x ex:ownedBy ?team }`}})
+	wantStatus(t, r, http.StatusUnprocessableEntity)
+	if !strings.Contains(r.body, "triples") {
+		t.Errorf("body: %s", r.body)
+	}
+	wantStatus(t, get(t, ts.URL, url.Values{"query": {prefix + `DESCRIBE ?x WHERE { ?x ex:ownedBy ?team }`}}), http.StatusUnprocessableEntity)
+}
+
 func TestMaxSolutions(t *testing.T) {
 	ds := fixture()
 	for i := range 30 {

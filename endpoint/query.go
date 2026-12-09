@@ -76,9 +76,14 @@ func (x *exchange) query(req *protocolRequest) error {
 		q.BaseURI = base
 	}
 	maxRows := h.cfg.maxResultRows
-	if maxRows > 0 && q.Type != "ASK" && (q.Limit < 0 || q.Limit > maxRows) {
+	if maxRows > 0 && q.Type == "SELECT" && (q.Limit < 0 || q.Limit > maxRows) {
 		// One more than allowed tells an over-limit result from one that is
-		// exactly at the limit.
+		// exactly at the limit. Only a SELECT has a row per solution: the
+		// LIMIT of a CONSTRUCT or DESCRIBE cuts the solutions its graph is
+		// built from, many of which can give the same triple, so pushing it
+		// there would cut the graph short. Those are bounded by
+		// WithMaxSolutions while they are built and by their triple count
+		// before they are sent.
 		q.Limit = maxRows + 1
 	}
 
