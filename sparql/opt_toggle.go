@@ -8,7 +8,9 @@ package sparql
 // pattern with the pre-bound values in the graphs they select
 // (evalGraphPatternPreBound), bucketing the rows of a join, OPTIONAL or
 // MINUS side evaluated once (rowIndex), and skipping the named graphs a
-// GRAPH pattern's required triples are missing from (graphProbe). Tests turn them off
+// GRAPH pattern's required triples are missing from (graphProbe), and joining a
+// GRAPH ?g side evaluated once when substituting rows would cost more
+// (graphJoin). Tests turn them off
 // to compare an optimised evaluation with the plain one
 // (TestOptimisationsDoNotChangeAnswers); nothing else writes them, so they are
 // read without synchronisation and must only be changed by a test that runs
@@ -22,7 +24,12 @@ var (
 	offGraphPreBound     bool
 	offRowIndex          bool
 	offGraphProbe        bool
+	offGraphJoinOnce     bool
 )
+
+// graphJoinOnceHook, when set, is called when a GRAPH ?g join side switches
+// from substituting rows to being evaluated once (graph_join.go).
+var graphJoinOnceHook func()
 
 // rowIndexHook, when set, is called for every lookup of a row in a rowIndex
 // bucket, so a test can prove the joins it compares are hash joins.

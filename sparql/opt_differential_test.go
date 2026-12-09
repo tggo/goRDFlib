@@ -200,7 +200,7 @@ func (o *optGen) group() string {
 			sb.WriteString("GRAPH " + name + " { " + body + "} ")
 		case 16:
 			// A GRAPH ?g side of an OPTIONAL or a join, taking the left
-			// row's values.
+			// row's values (graphJoin decides substitution vs once).
 			name := o.pick("?g", "?a", "?b")
 			sb.WriteString(o.pick("OPTIONAL ", "") + "{ GRAPH " + name + " { " + o.group() + "} } ")
 		}
@@ -256,7 +256,7 @@ func TestOptimisationsDoNotChangeAnswers(t *testing.T) {
 	g := optGraph(t)
 	root := map[string]term.Term{"this": term.NewURIRefUnsafe("http://example.org/root")}
 	defer setOpts(false)
-	probes, joins, optionals, preBoundOptionals, graphs, buckets, skipped := 0, 0, 0, 0, 0, 0, 0
+	probes, joins, optionals, preBoundOptionals, graphs, buckets, skipped, graphOnce := 0, 0, 0, 0, 0, 0, 0, 0
 	pathProbeHook = func() { probes++ }
 	joinRightSideHook = func() { joins++ }
 	optionalRightSideHook = func(preBound bool) {
@@ -268,13 +268,17 @@ func TestOptimisationsDoNotChangeAnswers(t *testing.T) {
 	graphPreBoundHook = func() { graphs++ }
 	rowIndexHook = func() { buckets++ }
 	graphProbeHook = func() { skipped++ }
+	graphJoinOnceHook = func() { graphOnce++ }
+	// A GRAPH ?g side switches to evaluated-once at its first row.
+	slack := graphOnceSlack
+	graphOnceSlack = 0
 	// The data is small, so a side evaluated once rarely has enough rows to
 	// be bucketed; bucket every one of them.
 	minRows := rowIndexMin
 	rowIndexMin = 1
 	defer func() {
-		pathProbeHook, joinRightSideHook, optionalRightSideHook, graphPreBoundHook, rowIndexHook, graphProbeHook = nil, nil, nil, nil, nil, nil
-		rowIndexMin = minRows
+		pathProbeHook, joinRightSideHook, optionalRightSideHook, graphPreBoundHook, rowIndexHook, graphProbeHook, graphJoinOnceHook = nil, nil, nil, nil, nil, nil, nil
+		rowIndexMin, graphOnceSlack = minRows, slack
 	}()
 	n := 600
 	if testing.Short() {
@@ -331,7 +335,10 @@ func TestOptimisationsDoNotChangeAnswers(t *testing.T) {
 			t.Errorf("plain engine, query %d: pre-bound (%d rows) vs textual (%d rows)\n%s", i, len(b), len(d), q)
 		}
 	}
-	t.Logf("compared %d random queries (%d with rows), %d path probes, %d joins with their right side evaluated once or substituted (%d of them OPTIONALs, %d pre-bound), %d pre-bound GRAPH patterns, %d bucket lookups, %d named graphs skipped", compared, nonEmpty, probes, joins, optionals, preBoundOptionals, graphs, buckets, skipped)
+	t.Logf("compared %d random queries (%d with rows), %d path probes, %d joins with their right side evaluated once or substituted (%d of them OPTIONALs, %d pre-bound), %d pre-bound GRAPH patterns, %d bucket lookups, %d named graphs skipped, %d GRAPH sides joined once", compared, nonEmpty, probes, joins, optionals, preBoundOptionals, graphs, buckets, skipped, graphOnce)
+	if graphOnce < n/50 {
+		t.Errorf("only %d GRAPH ?g join sides switched to evaluated-once: the generator no longer exercises graphJoin", graphOnce)
+	}
 	if probes < n/10 {
 		t.Errorf("only %d path probes ran: the generator no longer exercises them", probes)
 	}

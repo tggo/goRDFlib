@@ -763,6 +763,17 @@ The `store.Store` interface (13 methods) has four in-repo implementations plus o
 - The GROUP BY key is length-prefixed TermKeys; unbound and an expression
   error are one value (`"0:"`). Guard: `TestGroupByMatchesReferenceGrouping`
   (seeded, against a reference keyed by TermKeys).
+- `graphJoin` (`graph_join.go`, #96): a free `GRAPH ?g` join/OPTIONAL side
+  substitutes rows while rows x graphs <= the estimated once-size (sum over
+  graphs of the most selective required pattern's count), then switches to
+  evaluated-once for good. Needs a CardinalityStore; otherwise substitution
+  stays. Toggle `offGraphJoinOnce`; the differential test sets
+  `graphOnceSlack = 0` (switch at the first row).
+- On the **pre-bound** path a join side evaluated once or per row must be
+  evaluated with the initial bindings (`joinSide.pre`), never evaluated bare
+  and filtered: a nested OPTIONAL/MINUS over `$this` dropped left rows (in
+  every release up to v0.10.10). Guard:
+  `TestOptionalKeepsRowsUnderPreBoundNestedOptional`.
 - `GRAPH ?g` returns a row unchanged when it already binds `?g`: rows are
   never written after they are produced. A new place that writes into a row
   must copy it first.

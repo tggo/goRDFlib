@@ -39,6 +39,9 @@ type joinSide struct {
 	// pre, on the pre-bound path, holds the initial bindings: a side
 	// evaluated once is evaluated with them (evalPatternPreBound).
 	pre map[string]rdflibgo.Term
+	// graph, for a free GRAPH ?g side, decides when substituting each row
+	// costs more than evaluating once (graph_join.go); nil otherwise.
+	graph *graphJoin
 }
 
 func newJoinSide(ec *evalCtx, g *rdflibgo.Graph, pattern Pattern, prefixes map[string]string, namedGraphs map[string]*rdflibgo.Graph) *joinSide {
@@ -58,6 +61,7 @@ func newJoinSide(ec *evalCtx, g *rdflibgo.Graph, pattern Pattern, prefixes map[s
 	}
 	if rs := ec.rightSideOf(pattern); rs.free && len(rs.vars) > 0 {
 		j.free = rs
+		j.graph = newGraphJoin(pattern, namedGraphs)
 	}
 	return j
 }
@@ -80,7 +84,7 @@ func (j *joinSide) rows(lb map[string]rdflibgo.Term) (rows []map[string]rdflibgo
 		}
 		return evalPatternWithBindings(j.ec, j.g, j.pattern, lb, j.prefixes, j.namedGraphs), false
 	}
-	if j.free != nil && j.free.bindsAVariableIn(lb, nil) {
+	if j.free != nil && j.free.bindsAVariableIn(lb, nil) && !j.graph.joinOnce(j) {
 		return evalPatternPreBound(j.ec, j.g, j.pattern, lb, j.prefixes, j.namedGraphs), false
 	}
 	if !j.evaluated {
