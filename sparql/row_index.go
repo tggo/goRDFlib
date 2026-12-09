@@ -23,15 +23,27 @@ var rowIndexMin = 16
 // rows in their order, so the rows a join yields, and their order, are the
 // ones of comparing with every row.
 //
-// The bucketing for a set of key variables is built when a row first asks
-// with that set. A rowIndex is not safe for concurrent use.
+// The bucketing for a set of key variables is built when a row asks with
+// that set a second time: the first is answered with every row, so a side
+// joined with a single row (an OPTIONAL per pre-bound row) never pays for a
+// bucketing it would use once. At most rowIndexMaxMasks bucketings are built,
+// each as large as the rows, so the memory stays a small multiple of the
+// side; a row asking with another set is compared with every row, as without
+// the index. A rowIndex is not safe for concurrent use.
 type rowIndex struct {
 	rows []map[string]rdflibgo.Term
 	// certain holds the variables every row binds, at most 64 of them, so a
 	// set of them is a bit mask; nil when the rows are not bucketed.
 	certain []string
 	byMask  map[uint64]map[string][]map[string]rdflibgo.Term
+	// asked holds the masks asked with once and not yet bucketed.
+	asked map[uint64]bool
 }
+
+// rowIndexMaxMasks bounds the bucketings of one rowIndex. Rows from chained
+// OPTIONALs can bind many different subsets of the certain variables, and
+// each subset would otherwise get a bucketing of every row.
+const rowIndexMaxMasks = 8
 
 func newRowIndex(rows []map[string]rdflibgo.Term) *rowIndex {
 	ix := &rowIndex{rows: rows}
@@ -73,11 +85,16 @@ func (ix *rowIndex) candidates(row, skip map[string]rdflibgo.Term) []map[string]
 	if mask == 0 {
 		return ix.rows
 	}
-	if rowIndexHook != nil {
-		rowIndexHook()
-	}
 	buckets, ok := ix.byMask[mask]
 	if !ok {
+		if !ix.asked[mask] || len(ix.byMask) >= rowIndexMaxMasks {
+			if ix.asked == nil {
+				ix.asked = make(map[uint64]bool, rowIndexMaxMasks)
+			}
+			ix.asked[mask] = true
+			return ix.rows
+		}
+		delete(ix.asked, mask)
 		buckets = make(map[string][]map[string]rdflibgo.Term)
 		for _, r := range ix.rows {
 			k := ix.key(r, mask)
@@ -87,6 +104,9 @@ func (ix *rowIndex) candidates(row, skip map[string]rdflibgo.Term) []map[string]
 			ix.byMask = make(map[uint64]map[string][]map[string]rdflibgo.Term)
 		}
 		ix.byMask[mask] = buckets
+	}
+	if rowIndexHook != nil {
+		rowIndexHook()
 	}
 	b := buckets[ix.key(row, mask)]
 	// A full slice expression, so a caller appending to it cannot write into
