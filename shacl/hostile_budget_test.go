@@ -5,6 +5,7 @@ import (
 	"errors"
 	"fmt"
 	"math/rand/v2"
+	"os"
 	"slices"
 	"strings"
 	"testing"
@@ -26,6 +27,12 @@ type budgetRun struct {
 // still going after limit.
 func runBounded(t *testing.T, data, shapes string, limit time.Duration, opts ...Option) budgetRun {
 	t.Helper()
+	if os.Getenv("SHACL_HOSTILE_CHILD") != "" {
+		// Alone in a child process, so writing the budget races nothing.
+		// The production value takes too long under -race; the mechanism
+		// is the same at any size. TestWorkBudgetIsGenerous keeps the real one.
+		workBase = 1 << 20
+	}
 	var out budgetRun
 	d, s := rbGraph(t, data), rbGraph(t, shapes)
 	done := make(chan struct{})

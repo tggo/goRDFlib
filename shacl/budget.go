@@ -33,6 +33,11 @@ var ErrWorkLimit = errors.New("shacl: the validation run exceeded its work limit
 // shapes graph's.
 const workComponent = "urn:x-rdflib:shacl#WorkLimitConstraintComponent"
 
+// workBase is a variable only so the hostile tests, each alone in a child
+// process (runHostile), can run against a smaller budget under -race. Nothing
+// else writes it.
+var workBase = 1 << 24
+
 const (
 	// workChunk is how many units are charged before the guard looks at the
 	// budget and the context again: the common spend is one decrement.
@@ -45,7 +50,6 @@ const (
 	// the per-triple part lets a large data graph pay for its own focus nodes.
 	// The shapes graph adds nothing, which is the point: the hostile input is
 	// the one that must not be able to raise its own limit.
-	workBase      = 1 << 24
 	workPerTriple = 64
 
 	// Costs, in units. A term a node expression emits is held in memory, so
