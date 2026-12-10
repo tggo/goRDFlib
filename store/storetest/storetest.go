@@ -549,6 +549,33 @@ func testContexts(t *testing.T, cfg Config) {
 		}
 	})
 
+	cfg.run(t, "a named graph emptied by Remove is not listed", func(t *testing.T) {
+		s := cfg.New(t)
+		if !s.ContextAware() {
+			t.Skip("backend is not context aware")
+		}
+		a, b := triple(Alice, Name, lit("Alice")), triple(Bob, Name, lit("Bob"))
+		s.Add(t.Context(), a, Graph1)
+		s.Add(t.Context(), b, Graph1)
+		s.Add(t.Context(), a, Graph2)
+
+		// A graph exists while it holds triples: still listed after a partial Remove.
+		s.Remove(t.Context(), term.TriplePattern{Subject: Alice}, Graph1)
+		if got := names(s, nil); len(got) != 2 {
+			t.Errorf("after a partial Remove got %v, want both graphs", got)
+		}
+		s.Remove(t.Context(), term.TriplePattern{}, Graph1)
+		got := names(s, nil)
+		if len(got) != 1 || got[0] != Graph2.N3() {
+			t.Errorf("after emptying %v got %v, want only %v", Graph1.N3(), got, Graph2.N3())
+		}
+		// And it comes back when it holds a triple again.
+		s.Add(t.Context(), b, Graph1)
+		if got := names(s, nil); len(got) != 2 {
+			t.Errorf("after re-adding got %v, want both graphs", got)
+		}
+	})
+
 	cfg.run(t, "stops when the consumer stops", func(t *testing.T) {
 		s := cfg.New(t)
 		if !s.ContextAware() {

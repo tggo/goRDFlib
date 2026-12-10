@@ -4,7 +4,9 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"math/rand/v2"
 	"sync"
+	"time"
 
 	badger "github.com/dgraph-io/badger/v4"
 	"github.com/tggo/goRDFlib/store"
@@ -125,6 +127,36 @@ func (s *BadgerStore) begin(ctx context.Context, write bool) error {
 	return nil
 }
 
+// maxConflictRetries bounds how often a write transaction is rerun after
+// badger.ErrConflict. Concurrent writers to one key (Set on one subject and
+// predicate) conflict by design under Badger's optimistic concurrency; the
+// loser reads the winner's result and tries again.
+const maxConflictRetries = 200
+
+// update runs fn in a write transaction and reruns it when Badger reports a
+// conflict, up to maxConflictRetries times, waiting a short random time
+// between attempts. fn must be safe to run more than once. A done context ends
+// the wait. After the last attempt badger.ErrConflict is returned.
+func (s *BadgerStore) update(ctx context.Context, fn func(txn *badger.Txn) error) error {
+	for attempt := 0; ; attempt++ {
+		err := s.db.Update(fn)
+		if !errors.Is(err, badger.ErrConflict) || attempt >= maxConflictRetries {
+			return err
+		}
+		if cerr := ctx.Err(); cerr != nil {
+			return cerr
+		}
+		wait := time.Duration(rand.Int64N(int64(time.Millisecond) * int64(min(attempt+1, 8))))
+		timer := time.NewTimer(wait)
+		select {
+		case <-ctx.Done():
+			timer.Stop()
+			return ctx.Err()
+		case <-timer.C:
+		}
+	}
+}
+
 // ContextAware reports true — BadgerStore supports named graphs.
 func (s *BadgerStore) ContextAware() bool { return true }
 
@@ -142,7 +174,7 @@ func (s *BadgerStore) Add(ctx context.Context, t term.Triple, graph term.Term) e
 	ok := term.TermKey(t.Object)
 	val := encodeTriple(t)
 
-	err := s.db.Update(func(txn *badger.Txn) error {
+	err := s.update(ctx, func(txn *badger.Txn) error {
 		// Check for duplicate.
 		key := spoKey(gk, sk, pk, ok)
 		if _, err := txn.Get(key); err == nil {
@@ -246,24 +278,91 @@ func (s *BadgerStore) Remove(ctx context.Context, pattern term.TriplePattern, gr
 		return err
 	}
 
-	err = s.db.Update(func(txn *badger.Txn) error {
-		for _, tk := range toRemove {
-			if err := txn.Delete(spoKey(tk.gk, tk.sk, tk.pk, tk.ok)); err != nil {
-				return err
-			}
-			if err := txn.Delete(posKey(tk.gk, tk.pk, tk.ok, tk.sk)); err != nil {
-				return err
-			}
-			if err := txn.Delete(ospKey(tk.gk, tk.ok, tk.sk, tk.pk)); err != nil {
+	if err := s.deleteChunked(ctx, toRemove); err != nil {
+		return fmt.Errorf("badgerstore: Remove delete: %w", err)
+	}
+	if gk != "" {
+		if err := s.dropEmptyGraph(ctx, gk); err != nil {
+			return fmt.Errorf("badgerstore: Remove graph tracker: %w", err)
+		}
+	}
+	return nil
+}
+
+// deleteChunked deletes the three index entries of every triple. A write
+// transaction has a size limit (badger.ErrTxnTooBig), so when one fills up it
+// is committed and the work goes on in a new one. A Remove that large is
+// therefore NOT atomic: if it fails or the context is done midway, the triples
+// of the committed chunks stay deleted. A Remove small enough for one
+// transaction is atomic. The deletes read nothing, so they cannot conflict.
+func (s *BadgerStore) deleteChunked(ctx context.Context, toRemove []tripleKeys) error {
+	txn := s.db.NewTransaction(true)
+	defer func() { txn.Discard() }()
+	for i, tk := range toRemove {
+		if i%pollEvery == 0 {
+			if err := ctx.Err(); err != nil {
 				return err
 			}
 		}
-		return nil
-	})
-	if err != nil {
-		return fmt.Errorf("badgerstore: Remove delete: %w", err)
+		keys := [3][]byte{
+			spoKey(tk.gk, tk.sk, tk.pk, tk.ok),
+			posKey(tk.gk, tk.pk, tk.ok, tk.sk),
+			ospKey(tk.gk, tk.ok, tk.sk, tk.pk),
+		}
+		// When the transaction fills up midway through a triple, commit what
+		// it holds and delete all three entries again in a new one (a delete
+		// of a missing key is harmless), so a chunk boundary never falls
+		// inside a triple.
+		for retried := false; ; retried = true {
+			err := deleteAll(txn, keys[:])
+			if err == nil {
+				break
+			}
+			if retried || !errors.Is(err, badger.ErrTxnTooBig) {
+				return err
+			}
+			if err := txn.Commit(); err != nil {
+				return err
+			}
+			txn = s.db.NewTransaction(true)
+		}
+	}
+	return txn.Commit()
+}
+
+func deleteAll(txn *badger.Txn, keys [][]byte) error {
+	for _, k := range keys {
+		if err := txn.Delete(k); err != nil {
+			return err
+		}
 	}
 	return nil
+}
+
+// dropEmptyGraph deletes the named-graph tracker key when the graph holds no
+// triples, so Contexts stops listing it. It reads the tracker key as well as
+// the graph's prefix: a concurrent Add rewrites the tracker, which makes this
+// transaction conflict (and rerun) instead of deleting the tracker of a graph
+// that just got a triple.
+func (s *BadgerStore) dropEmptyGraph(ctx context.Context, gk string) error {
+	return s.update(ctx, func(txn *badger.Txn) error {
+		if _, err := txn.Get(ctxKey(gk)); errors.Is(err, badger.ErrKeyNotFound) {
+			return nil
+		} else if err != nil {
+			return err
+		}
+		opts := badger.DefaultIteratorOptions
+		opts.PrefetchValues = false
+		opts.Prefix = makePrefixKey(pfxSPO, gk)
+		it := txn.NewIterator(opts)
+		it.Seek(opts.Prefix)
+		nonEmpty := it.Valid()
+		it.Close()
+		if nonEmpty {
+			return nil
+		}
+		return txn.Delete(ctxKey(gk))
+	})
 }
 
 // tripleKeys holds the key components for a triple in a specific graph.
@@ -282,7 +381,7 @@ func (s *BadgerStore) Set(ctx context.Context, t term.Triple, graph term.Term) e
 	val := encodeTriple(t)
 	newOK := term.TermKey(t.Object)
 
-	err := s.db.Update(func(txn *badger.Txn) error {
+	err := s.update(ctx, func(txn *badger.Txn) error {
 		// Find and delete existing (s, p, *) triples.
 		pattern := term.TriplePattern{Subject: t.Subject, Predicate: &t.Predicate}
 		var toDelete []string // object keys to delete

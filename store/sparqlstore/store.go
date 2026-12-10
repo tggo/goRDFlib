@@ -103,6 +103,9 @@ func (s *SPARQLStore) Add(ctx context.Context, t term.Triple, graph term.Term) e
 	if err := s.writable(ctx); err != nil {
 		return err
 	}
+	if err := errors.Join(checkTriple(t), checkGraph(graph)); err != nil {
+		return err
+	}
 	stmt := "INSERT DATA { " + wrapGraph(graph, tripleToSPARQL(t)) + " }"
 	return s.execUpdate(ctx, stmt)
 }
@@ -117,6 +120,12 @@ func (s *SPARQLStore) AddN(ctx context.Context, quads []term.Quad) error {
 	}
 	if len(quads) == 0 {
 		return nil
+	}
+	// Refuse the whole batch before sending any group.
+	for _, q := range quads {
+		if err := errors.Join(checkTriple(q.Triple), checkGraph(q.Graph)); err != nil {
+			return err
+		}
 	}
 	// Group by context for efficient INSERT DATA.
 	groups := make(map[string][]term.Quad)
@@ -143,6 +152,9 @@ func (s *SPARQLStore) Remove(ctx context.Context, pattern term.TriplePattern, gr
 	if err := s.writable(ctx); err != nil {
 		return err
 	}
+	if err := errors.Join(checkPattern(pattern), checkGraph(graph)); err != nil {
+		return err
+	}
 	sp := patternToSPARQL(pattern)
 	stmt := "DELETE WHERE { " + wrapGraph(graph, sp) + " }"
 	return s.execUpdate(ctx, stmt)
@@ -152,6 +164,9 @@ func (s *SPARQLStore) Remove(ctx context.Context, pattern term.TriplePattern, gr
 // update request.
 func (s *SPARQLStore) Set(ctx context.Context, t term.Triple, graph term.Term) error {
 	if err := s.writable(ctx); err != nil {
+		return err
+	}
+	if err := errors.Join(checkTriple(t), checkGraph(graph)); err != nil {
 		return err
 	}
 	// DELETE then INSERT in a single update request.
@@ -166,6 +181,10 @@ func (s *SPARQLStore) Set(ctx context.Context, t term.Triple, graph term.Term) e
 func (s *SPARQLStore) Triples(ctx context.Context, pattern term.TriplePattern, graph term.Term) store.TripleIterator {
 	return func(yield func(term.Triple, error) bool) {
 		if err := ctx.Err(); err != nil {
+			yield(term.Triple{}, err)
+			return
+		}
+		if err := errors.Join(checkPattern(pattern), checkGraph(graph)); err != nil {
 			yield(term.Triple{}, err)
 			return
 		}
@@ -207,6 +226,9 @@ func (s *SPARQLStore) Len(ctx context.Context, graph term.Term) (int, error) {
 	if err := ctx.Err(); err != nil {
 		return 0, err
 	}
+	if err := checkGraph(graph); err != nil {
+		return 0, err
+	}
 	body := "?s ?p ?o ."
 	query := "SELECT (COUNT(*) AS ?c) WHERE { " + wrapGraph(graph, body) + " }"
 	result, err := s.execQuery(ctx, query)
@@ -233,6 +255,12 @@ func (s *SPARQLStore) Contexts(ctx context.Context, triple *term.Triple) store.T
 		if err := ctx.Err(); err != nil {
 			yield(nil, err)
 			return
+		}
+		if triple != nil {
+			if err := checkTriple(*triple); err != nil {
+				yield(nil, err)
+				return
+			}
 		}
 		body := "?s ?p ?o"
 		if triple != nil {
