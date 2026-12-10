@@ -72,3 +72,19 @@ func TestSRLTripleTermNestingIsBounded(t *testing.T) {
 		}
 	})
 }
+
+// Annotations recurse through the property list: {| p {| p {| ... |} |} |}.
+func TestSRLAnnotationNestingIsBounded(t *testing.T) {
+	runHostile(t, "srl-annotation", func() {
+		n := 20000
+		var b strings.Builder
+		b.WriteString("PREFIX ex: <http://example.org/>\nDATA { ex:s ex:p ex:o ")
+		b.WriteString(strings.Repeat("{| ex:p ex:o ", n))
+		b.WriteString(strings.Repeat("|} ", n))
+		b.WriteString(". }")
+		_, err := ParseSRL(b.String())
+		if err == nil || !strings.Contains(err.Error(), "maxSRLDepth") {
+			t.Fatalf("want depth error, got %v", err)
+		}
+	})
+}

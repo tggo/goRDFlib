@@ -109,6 +109,11 @@ func (p *srlParser) startsVerb(mode srlMode, k srlTokenKind) bool {
 // parsePropertyList parses a non-empty PropertyListNotEmpty for subj:
 // Verb ObjectList ( ';' ( Verb ObjectList )? )*.
 func (p *srlParser) parsePropertyList(subj SRLTerm, mode srlMode) ([]SRLTriple, error) {
+	// Annotations ({| ... |}) recurse back here, so nesting is bounded.
+	if err := p.enter(); err != nil {
+		return nil, err
+	}
+	defer p.leave()
 	var out []SRLTriple
 	for {
 		pred, path, err := p.parseVerb(mode)
