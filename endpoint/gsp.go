@@ -112,7 +112,13 @@ func (x *exchange) gspTarget(direct bool) (gspTarget, error) {
 	if p := x.r.URL.Path; p == "" || p == "/" {
 		return gspTarget{isStore: true}, nil
 	}
-	return gspTarget{iri: x.h.requestIRI(x.r)}, nil
+	reqIRI := x.h.requestIRI(x.r)
+	// The same rule as graph=: a graph named by an IRI that cannot be one
+	// (PUT /graphs/a|b) was stored, and a later CONSTRUCT failed with 500.
+	if !iri.IsAbsolute(reqIRI) || !validIRIChars(reqIRI) {
+		return gspTarget{}, httpErrf(http.StatusBadRequest, "the request IRI %q is not a valid graph IRI", reqIRI)
+	}
+	return gspTarget{iri: reqIRI}, nil
 }
 
 // lookup returns the addressed graph, or nil when it does not exist. The
@@ -496,7 +502,7 @@ func parsePayload(ctx context.Context, f *rdfFormat, g *graph.Graph, r io.Reader
 		}
 	}()
 	if perr := f.parse(ctx, g, r, base); perr != nil {
-		return httpErrf(http.StatusBadRequest, "malformed %s payload: %v", f.mediaType, perr)
+		return httpErrf(http.StatusBadRequest, "malformed %s payload: %w", f.mediaType, perr)
 	}
 	return nil
 }

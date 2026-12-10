@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"io"
+	"sync/atomic"
 
 	"github.com/piprate/json-gold/ld"
 
@@ -34,9 +35,20 @@ type rdfFormat struct {
 // server-side request forgery risk. Inline the context instead.
 var ErrRemoteContext = errors.New("endpoint: remote JSON-LD contexts are not fetched; inline the @context")
 
-type noRemoteLoader struct{}
+// remoteContextError is a JSON-LD parse failure caused by a remote @context.
+// Its text is the parser's own; errors.Is tells the cause.
+type remoteContextError struct{ err error }
 
-func (noRemoteLoader) LoadDocument(u string) (*ld.RemoteDocument, error) {
+func (e remoteContextError) Error() string        { return e.err.Error() }
+func (e remoteContextError) Unwrap() error        { return e.err }
+func (e remoteContextError) Is(target error) bool { return target == ErrRemoteContext }
+
+// noRemoteLoader refuses every document and remembers that it did. One per
+// parse.
+type noRemoteLoader struct{ refused atomic.Bool }
+
+func (l *noRemoteLoader) LoadDocument(u string) (*ld.RemoteDocument, error) {
+	l.refused.Store(true)
 	return nil, ld.NewJsonLdError(ld.LoadingRemoteContextFailed, ErrRemoteContext.Error()+": "+u)
 }
 
@@ -68,7 +80,14 @@ var rdfFormats = []rdfFormat{
 		formatIRI:   "http://www.w3.org/ns/formats/JSON-LD",
 		serialize:   func(ctx context.Context, g *graph.Graph, w io.Writer) error { return jsonld.Serialize(ctx, g, w) },
 		parse: func(ctx context.Context, g *graph.Graph, r io.Reader, base string) error {
-			return jsonld.Parse(ctx, g, r, jsonld.WithBase(base), jsonld.WithDocumentLoader(noRemoteLoader{}))
+			loader := &noRemoteLoader{}
+			err := jsonld.Parse(ctx, g, r, jsonld.WithBase(base), jsonld.WithDocumentLoader(loader))
+			if err != nil && loader.refused.Load() {
+				// json-gold flattens the loader's error to text; keep the
+				// sentinel so errors.Is(err, ErrRemoteContext) holds.
+				return remoteContextError{err}
+			}
+			return err
 		},
 	},
 	{

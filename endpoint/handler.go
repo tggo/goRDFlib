@@ -414,6 +414,14 @@ func withTimeout(ctx context.Context, d time.Duration) (context.Context, context
 // that is ours is a 503; a client cancellation needs no status (fail skips
 // writing when the request context is done).
 func evalError(ctx context.Context, err error) error {
+	// A nil error, or one that already carries a client status (a 404 from
+	// the lookup), is not a timeout even if the deadline expired meanwhile.
+	// A 5xx may be the store failing because of the deadline, so it still
+	// maps to 503 below.
+	var he *HTTPError
+	if err == nil || (errors.As(err, &he) && he.Status < 500) {
+		return err
+	}
 	if errors.Is(err, context.DeadlineExceeded) || errors.Is(context.Cause(ctx), ErrTimeout) {
 		if cause := context.Cause(ctx); errors.Is(cause, ErrTimeout) {
 			return httpErr(http.StatusServiceUnavailable, cause)

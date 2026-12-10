@@ -4,9 +4,11 @@ import (
 	"context"
 	"errors"
 	"net/http"
+	"strings"
 
 	"github.com/tggo/goRDFlib/internal/iri"
 	"github.com/tggo/goRDFlib/sparql"
+	"github.com/tggo/goRDFlib/store"
 )
 
 // update evaluates an update request.
@@ -20,6 +22,9 @@ func (x *exchange) update(req *protocolRequest) error {
 		u.BaseURI = h.baseIRI(x.r)
 	}
 	if err := checkGraphRefs(u); err != nil {
+		return err
+	}
+	if err := normalizeGraphNames(u, u.BaseURI); err != nil {
 		return err
 	}
 
@@ -73,7 +78,11 @@ func (x *exchange) update(req *protocolRequest) error {
 		}
 		ds := *base
 		ds.Loader = h.cfg.loader
+		// USING <default> must read the default graph, which the engine only
+		// finds as a map entry. The entry is visible for this update alone.
+		removeAlias := aliasDefaultGraph(&ds, u)
 		uerr := sparql.EvalUpdateContext(ctx, &ds, u)
+		removeAlias()
 		// Committed whether the update failed or not, and not under the
 		// update's deadline: graphs it created must not be left half saved.
 		cerr := h.backend.commit(context.WithoutCancel(ctx), &ds)
@@ -88,7 +97,7 @@ func (x *exchange) update(req *protocolRequest) error {
 	if err != nil {
 		var sf storeFailure
 		if errors.As(err, &sf) {
-			return httpErrf(http.StatusInternalServerError, "update failed: the store failed: %v", sf.err)
+			return httpErrf(http.StatusInternalServerError, "update failed: the store failed: %w", sf.err)
 		}
 		if errors.Is(err, sparql.ErrQueryCancelled) {
 			return evalError(ctx, err)
@@ -100,11 +109,11 @@ func (x *exchange) update(req *protocolRequest) error {
 			return serr
 		}
 		if isRejectedUpdate(err) {
-			return httpErrf(http.StatusBadRequest, "update failed: %v", err)
+			return httpErrf(http.StatusBadRequest, "update failed: %w", err)
 		}
 		// The engine returns store errors as they come, so anything it did
 		// not reject by itself is the store's.
-		return httpErrf(http.StatusInternalServerError, "update failed: %v", err)
+		return httpErrf(http.StatusInternalServerError, "update failed: %w", err)
 	}
 	x.w.Header().Set("Cache-Control", "no-store")
 	x.w.WriteHeader(http.StatusNoContent)
@@ -152,4 +161,111 @@ func checkGraphRefs(u *sparql.ParsedUpdate) error {
 		}
 	}
 	return nil
+}
+
+// normalizeGraphNames makes every graph name in the update an absolute IRI the
+// store can hold. A relative name is resolved against base (the parser leaves
+// it bare when the request has no BASE, and the graph was then named "g1"),
+// and store.DefaultGraphIRI, the default graph's own name, becomes the default
+// graph, so INSERT DATA, DELETE DATA, WITH and the graph management operations
+// agree on what <urn:x-rdflib:default> means. A name that cannot be an IRI is a 400.
+func normalizeGraphNames(u *sparql.ParsedUpdate, base string) error {
+	var firstErr error
+	resolve := func(g string) string {
+		if !iri.IsAbsolute(g) {
+			g = iri.Resolve(base, g)
+		}
+		if !iri.IsAbsolute(g) || !validIRIChars(g) {
+			if firstErr == nil {
+				firstErr = httpErrf(http.StatusBadRequest, "graph name <%s> is not an absolute IRI and the base %q cannot resolve it", g, base)
+			}
+		}
+		return g
+	}
+	name := func(g string) string {
+		if g == "" || strings.HasPrefix(g, "?") {
+			return g
+		}
+		if g = resolve(g); g == store.DefaultGraphIRI {
+			return ""
+		}
+		return g
+	}
+	quads := func(qs []sparql.QuadPattern) {
+		for i := range qs {
+			qs[i].Graph = name(qs[i].Graph)
+		}
+	}
+	using := func(us []sparql.UsingClause) {
+		for i := range us {
+			// A USING graph keeps the default graph's IRI: it is resolved
+			// through the dataset (see aliasDefaultGraph), not dropped.
+			us[i].IRI = resolve(us[i].IRI)
+		}
+	}
+	for _, op := range u.Operations {
+		switch o := op.(type) {
+		case *sparql.InsertDataOp:
+			quads(o.Quads)
+		case *sparql.DeleteDataOp:
+			quads(o.Quads)
+		case *sparql.DeleteWhereOp:
+			quads(o.Quads)
+			using(o.Using)
+		case *sparql.ModifyOp:
+			quads(o.Delete)
+			quads(o.Insert)
+			using(o.Using)
+			o.With = name(o.With)
+		case *sparql.GraphMgmtOp:
+			o.Target = mgmtName(o.Target, name)
+			if o.Op != "LOAD" { // a LOAD source is a document, not a graph
+				o.Source = mgmtName(o.Source, name)
+			}
+			o.Into = mgmtName(o.Into, name)
+		}
+	}
+	return firstErr
+}
+
+// mgmtName is name for a graph management operand, where "" and the keywords
+// stay as they are and the default graph is spelled DEFAULT.
+func mgmtName(ref string, name func(string) string) string {
+	switch ref {
+	case "", "DEFAULT", "NAMED", "ALL":
+		return ref
+	}
+	if n := name(ref); n != "" {
+		return n
+	}
+	return "DEFAULT"
+}
+
+// aliasDefaultGraph makes ds.NamedGraphs[store.DefaultGraphIRI] the default
+// graph when a USING clause names it, and returns the function that removes
+// the entry again. The engine builds a USING dataset from named graph entries
+// only, so without the entry the clause named a graph that did not exist and
+// the update matched nothing. The caller holds the write lock.
+func aliasDefaultGraph(ds *sparql.Dataset, u *sparql.ParsedUpdate) (remove func()) {
+	var used bool
+	for _, op := range u.Operations {
+		var us []sparql.UsingClause
+		switch o := op.(type) {
+		case *sparql.DeleteWhereOp:
+			us = o.Using
+		case *sparql.ModifyOp:
+			us = o.Using
+		}
+		for _, c := range us {
+			used = used || c.IRI == store.DefaultGraphIRI
+		}
+	}
+	if !used || ds.NamedGraphs == nil {
+		return func() {}
+	}
+	if _, taken := ds.NamedGraphs[store.DefaultGraphIRI]; taken {
+		return func() {}
+	}
+	ds.NamedGraphs[store.DefaultGraphIRI] = ds.Default
+	return func() { delete(ds.NamedGraphs, store.DefaultGraphIRI) }
 }

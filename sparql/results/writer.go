@@ -46,10 +46,15 @@ func NewWriter(w io.Writer, f Format, vars []string) (*Writer, error) {
 	if f.MediaType() == "" {
 		return nil, fmt.Errorf("%w: %d", ErrUnknownFormat, int(f))
 	}
+	seen := make(map[string]struct{}, len(vars))
 	for _, v := range vars {
 		if !validVarName(v) {
 			return nil, fmt.Errorf("%w: %q (it must match the SPARQL VARNAME production)", ErrInvalidVariableName, v)
 		}
+		if _, dup := seen[v]; dup {
+			return nil, fmt.Errorf("%w: ?%s (list each variable once)", ErrDuplicateVariable, v)
+		}
+		seen[v] = struct{}{}
 	}
 	wr := &Writer{
 		out:    w,

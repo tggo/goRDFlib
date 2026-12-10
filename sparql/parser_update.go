@@ -1,6 +1,7 @@
 package sparql
 
 import (
+	"maps"
 	"strings"
 
 	"github.com/tggo/goRDFlib/term"
@@ -100,6 +101,7 @@ func (p *sparqlParser) parseUpdate() (*ParsedUpdate, error) {
 				}
 			}
 			u.Operations = append(u.Operations, op)
+			u.scopes = append(u.scopes, updateScope{prefixes: maps.Clone(p.prefixes), base: p.base})
 		}
 
 		p.skipWS()

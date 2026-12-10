@@ -3,6 +3,7 @@ package sparql
 import (
 	"context"
 	"fmt"
+	"maps"
 	"strings"
 
 	rdflibgo "github.com/tggo/goRDFlib"
@@ -59,18 +60,13 @@ func EvalUpdate(ds *Dataset, u *ParsedUpdate) error {
 // and can interleave with, the changes as they are applied.
 func EvalUpdateContext(ctx context.Context, ds *Dataset, u *ParsedUpdate) error {
 	ec := newEvalCtx(ctx)
-	prefixes := u.Prefixes
-	if prefixes == nil {
-		prefixes = make(map[string]string)
-	}
-	if u.BaseURI != "" {
-		prefixes[baseURIKey] = u.BaseURI
-	}
-
-	for _, op := range u.Operations {
+	for i, op := range u.Operations {
 		if ec.poll() {
 			return ec.failure()
 		}
+		// Each operation sees the prologue declared before it; the map is a
+		// copy, so the parsed request is never written (it may be shared).
+		prefixes := u.prologueFor(i)
 		err := evalUpdateOp(ec, ds, op, prefixes)
 		// An operation that noticed the cancellation returns nil without
 		// changing anything; a LOAD whose Loader gave up returns the Loader's
@@ -594,4 +590,25 @@ func usingDataset(ec *evalCtx, ds *Dataset, using []UsingClause) (*rdflibgo.Grap
 		}
 	}
 	return merged, usedNamed, nil
+}
+
+// prologueFor returns a fresh prefix map, with the BASE under baseURIKey, for
+// operation i.
+func (u *ParsedUpdate) prologueFor(i int) map[string]string {
+	src, base := u.Prefixes, u.BaseURI
+	if i < len(u.scopes) {
+		src = u.scopes[i].prefixes
+		// A BASE declared before the operation wins; otherwise the request's
+		// BaseURI applies (a caller, such as the endpoint, may set it after
+		// parsing, for relative IRIs in a request without a BASE).
+		if u.scopes[i].base != "" {
+			base = u.scopes[i].base
+		}
+	}
+	prefixes := make(map[string]string, len(src)+1)
+	maps.Copy(prefixes, src)
+	if base != "" {
+		prefixes[baseURIKey] = base
+	}
+	return prefixes
 }

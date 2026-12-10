@@ -330,7 +330,6 @@ func (p *sparqlParser) parseSolutionModifiers(q *ParsedQuery) error {
 							v := p.readVar()
 							q.GroupBy = append(q.GroupBy, expr)
 							q.GroupByAliases = append(q.GroupByAliases, v)
-							q.Variables = append(q.Variables, v)
 						} else {
 							q.GroupBy = append(q.GroupBy, expr)
 							q.GroupByAliases = append(q.GroupByAliases, "")

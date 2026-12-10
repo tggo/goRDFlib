@@ -37,6 +37,12 @@ var (
 	// match; check how a hand-built Result was constructed.
 	ErrInvalidVariableName = errors.New("results: invalid variable name")
 
+	// ErrDuplicateVariable is returned when a variable is listed twice in the
+	// projection: JSON would repeat a name in "vars" and CSV would repeat a
+	// column. The query parser rejects a duplicate in SELECT; check how a
+	// hand-built Result was constructed.
+	ErrDuplicateVariable = errors.New("results: duplicate variable in projection")
+
 	// ErrUnknownFormat is returned for a Format value that is not one of the
 	// declared constants.
 	ErrUnknownFormat = errors.New("results: unknown format")

@@ -29,6 +29,13 @@ var resultFormatIRIs = map[results.Format]string{
 // The graph lives in memory, so building it cannot fail; the context is only
 // the one the in-memory store is asked with.
 func (h *Handler) ServiceDescription(endpointIRI string) *graph.Graph {
+	return h.serviceDescription(endpointIRI, !h.cfg.readOnly)
+}
+
+// serviceDescription is ServiceDescription with the update language chosen by
+// the caller: a handler that serves queries only (QueryHandler) must not
+// advertise sd:SPARQL11Update at a URL that refuses updates.
+func (h *Handler) serviceDescription(endpointIRI string, updates bool) *graph.Graph {
 	ctx := context.Background()
 	g := graph.NewGraph()
 	// An in-memory store never reports an error, so add and bind cannot fail.
@@ -49,7 +56,7 @@ func (h *Handler) ServiceDescription(endpointIRI string) *graph.Graph {
 		add(svc, sd("endpoint"), u)
 	}
 	add(svc, sd("supportedLanguage"), sd("SPARQL11Query"))
-	if !h.cfg.readOnly {
+	if updates && !h.cfg.readOnly {
 		add(svc, sd("supportedLanguage"), sd("SPARQL11Update"))
 	}
 	for _, f := range h.cfg.resultFormats {
@@ -70,13 +77,13 @@ func (h *Handler) ServiceDescription(endpointIRI string) *graph.Graph {
 }
 
 // serviceDescription answers a GET without a query.
-func (x *exchange) serviceDescription() error {
+func (x *exchange) serviceDescription(updates bool) error {
 	x.w.Header().Add("Vary", "Accept")
 	accept := x.r.Header.Get("Accept")
 	f := negotiateRDF(accept)
 	if f == nil {
 		return notAcceptable(accept, rdfMediaTypes())
 	}
-	g := x.h.ServiceDescription(x.h.requestIRI(x.r))
+	g := x.h.serviceDescription(x.h.requestIRI(x.r), updates)
 	return x.writeGraph(x.r.Context(), g, f)
 }

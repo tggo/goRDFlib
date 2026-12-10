@@ -16,18 +16,34 @@ import (
 // queryStartTimeKey is used to pass the query start time through the prefixes map.
 const queryStartTimeKey = "__query_start_time__"
 
-// regexCache caches compiled regular expressions to avoid recompilation per row.
-var regexCache sync.Map // pattern string → *regexp.Regexp
+// maxRegexCache bounds the compiled-pattern cache: patterns can come from
+// data (REGEX(?s, ?pattern)), so an unbounded cache grows with the input.
+const maxRegexCache = 1024
+
+// regexCache caches compiled regular expressions to avoid recompilation per
+// row. When full it is emptied (simple, and a hot pattern is back at once).
+var regexCache = struct {
+	sync.RWMutex
+	m map[string]*regexp.Regexp
+}{m: make(map[string]*regexp.Regexp)}
 
 func cachedRegexpCompile(pattern string) (*regexp.Regexp, error) {
-	if v, ok := regexCache.Load(pattern); ok {
-		return v.(*regexp.Regexp), nil
+	regexCache.RLock()
+	re, ok := regexCache.m[pattern]
+	regexCache.RUnlock()
+	if ok {
+		return re, nil
 	}
 	re, err := regexp.Compile(pattern)
 	if err != nil {
 		return nil, err
 	}
-	regexCache.Store(pattern, re)
+	regexCache.Lock()
+	if len(regexCache.m) >= maxRegexCache {
+		clear(regexCache.m)
+	}
+	regexCache.m[pattern] = re
+	regexCache.Unlock()
 	return re, nil
 }
 

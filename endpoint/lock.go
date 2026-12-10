@@ -34,6 +34,11 @@ func (l *rwLock) broadcast() {
 
 // rlock takes a read lock, or returns ctx.Err() once ctx is done.
 func (l *rwLock) rlock(ctx context.Context) error {
+	// An uncontended lock would otherwise be granted to a caller that is
+	// already gone.
+	if err := ctx.Err(); err != nil {
+		return err
+	}
 	for {
 		l.mu.Lock()
 		if !l.writer && l.writersWaiting == 0 {
@@ -66,6 +71,9 @@ func (l *rwLock) runlock() {
 
 // lock takes the write lock, or returns ctx.Err() once ctx is done.
 func (l *rwLock) lock(ctx context.Context) error {
+	if err := ctx.Err(); err != nil {
+		return err
+	}
 	l.mu.Lock()
 	l.writersWaiting++
 	for l.writer || l.readers > 0 {

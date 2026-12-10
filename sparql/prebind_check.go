@@ -72,6 +72,13 @@ func (w restrictionWalker) query(q *ParsedQuery) error {
 	if err := w.expr(q.Having); err != nil {
 		return err
 	}
+	if q.TrailingValues != nil {
+		// A trailing VALUES is joined after the WHERE clause; it restricts a
+		// pre-bound variable like any other VALUES.
+		if err := w.pattern(q.TrailingValues); err != nil {
+			return err
+		}
+	}
 	return w.pattern(q.Where)
 }
 

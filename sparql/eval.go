@@ -183,6 +183,9 @@ func evalSelect(ec *evalCtx, g *rdflibgo.Graph, q *ParsedQuery, solutions []map[
 					return nil, nil
 				}
 				if isCompatible(s, r) {
+					if ec.produced(1) {
+						return nil, nil // over the WithMaxSolutions budget
+					}
 					joined = append(joined, mergeBindings(s, r))
 				}
 			}
@@ -421,6 +424,10 @@ func evalAggregation(ec *evalCtx, g *rdflibgo.Graph, q *ParsedQuery, solutions [
 	// allocate, so only a new group pays for its key and its bindings.
 	vals := make([]rdflibgo.Term, len(q.GroupBy))
 	var key []byte
+	hasAlias := false
+	for _, alias := range q.GroupByAliases {
+		hasAlias = hasAlias || alias != ""
+	}
 	for _, s := range solutions {
 		if ec.stop() {
 			return nil
@@ -435,6 +442,17 @@ func evalAggregation(ec *evalCtx, g *rdflibgo.Graph, q *ParsedQuery, solutions [
 			key = strconv.AppendInt(key, int64(len(k)), 10)
 			key = append(key, ':')
 			key = append(key, k...)
+		}
+		if hasAlias {
+			// GROUP BY (expr AS ?v) binds ?v in every solution of the
+			// group (§18.2.4.1), so HAVING, the projection and aggregates
+			// see it. The row is copied: s may be shared.
+			s = copyBindings(s)
+			for i, alias := range q.GroupByAliases {
+				if alias != "" && vals[i] != nil {
+					s[alias] = vals[i]
+				}
+			}
 		}
 		grp, exists := groups[string(key)]
 		if !exists {
@@ -1995,25 +2013,40 @@ func isCompatible(a, b map[string]rdflibgo.Term) bool {
 }
 
 func solutionKey(s map[string]rdflibgo.Term, vars []string) string {
-	var parts []string
+	// Every name and value is length-prefixed, so no variable name or term
+	// can run into its neighbour: a blank node label "x|b=1" must not forge a
+	// second binding. (Same scheme as the GROUP BY key.)
+	var sb strings.Builder
+	add := func(name string, v rdflibgo.Term) {
+		n3 := v.N3()
+		sb.WriteString(strconv.Itoa(len(name)))
+		sb.WriteByte(':')
+		sb.WriteString(name)
+		sb.WriteString(strconv.Itoa(len(n3)))
+		sb.WriteByte(':')
+		sb.WriteString(n3)
+	}
 	if vars == nil {
 		// SELECT * projects in-scope variables only: a blank-node label or
 		// [] is a variable of the pattern, never of the solution (§18.2.1).
-		for k, v := range s {
-			if isInternalVar(k) {
-				continue
+		names := make([]string, 0, len(s))
+		for k := range s {
+			if !isInternalVar(k) {
+				names = append(names, k)
 			}
-			parts = append(parts, k+"="+v.N3())
 		}
-		slices.Sort(parts)
+		slices.Sort(names)
+		for _, k := range names {
+			add(k, s[k])
+		}
 	} else {
 		for _, v := range vars {
 			if val, ok := s[v]; ok {
-				parts = append(parts, v+"="+val.N3())
+				add(v, val)
 			}
 		}
 	}
-	return strings.Join(parts, "|")
+	return sb.String()
 }
 
 // isNumericTerm reports whether t is a well-formed numeric literal.

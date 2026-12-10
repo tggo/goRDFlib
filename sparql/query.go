@@ -3,22 +3,39 @@ package sparql
 import (
 	"context"
 	"fmt"
+	"sync"
 
 	rdflibgo "github.com/tggo/goRDFlib"
 )
 
-var queryCache *QueryCache // package-level, nil = disabled
+// queryCache is the package-level cache, nil = disabled. queryCacheMu guards
+// the variable itself, because Enable/DisableQueryCache may run while queries
+// are being evaluated (the cache's own methods are safe for concurrent use).
+var (
+	queryCacheMu sync.RWMutex
+	queryCache   *QueryCache
+)
+
+func currentQueryCache() *QueryCache {
+	queryCacheMu.RLock()
+	defer queryCacheMu.RUnlock()
+	return queryCache
+}
 
 // EnableQueryCache enables LRU caching of parsed SPARQL queries.
 // Cached ParsedQuery values are safe to reuse because EvalQuery deep-copies
 // mutable state (prefixes) before evaluation.
 func EnableQueryCache(capacity int) {
+	queryCacheMu.Lock()
 	queryCache = NewQueryCache(capacity)
+	queryCacheMu.Unlock()
 }
 
 // DisableQueryCache disables and clears the query cache.
 func DisableQueryCache() {
+	queryCacheMu.Lock()
 	queryCache = nil
+	queryCacheMu.Unlock()
 }
 
 // Query executes a SPARQL query against the graph.
@@ -35,8 +52,9 @@ func Query(g *rdflibgo.Graph, query string, initBindings ...map[string]rdflibgo.
 // interrupted: its cost is linear in the query text.
 func QueryContext(ctx context.Context, g *rdflibgo.Graph, query string, initBindings ...map[string]rdflibgo.Term) (*Result, error) {
 	var q *ParsedQuery
-	if queryCache != nil {
-		q = queryCache.Get(query)
+	cache := currentQueryCache() // one read: the cache may be swapped meanwhile
+	if cache != nil {
+		q = cache.Get(query)
 	}
 	if q == nil {
 		var err error
@@ -44,8 +62,8 @@ func QueryContext(ctx context.Context, g *rdflibgo.Graph, query string, initBind
 		if err != nil {
 			return nil, fmt.Errorf("sparql parse error: %w", err)
 		}
-		if queryCache != nil {
-			queryCache.Put(query, q)
+		if cache != nil {
+			cache.Put(query, q)
 		}
 	}
 

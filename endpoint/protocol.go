@@ -60,7 +60,7 @@ func (x *exchange) sparql(allowQuery, allowUpdate bool) error {
 		if err := x.authorize(OpQuery); err != nil {
 			return err
 		}
-		return x.serviceDescription()
+		return x.serviceDescription(allowUpdate)
 	}
 	if req.isUpdate && !allowUpdate {
 		return httpErrf(http.StatusBadRequest, "this URL serves queries only; send updates to the update endpoint")
@@ -110,6 +110,9 @@ func (x *exchange) readProtocolRequest() (*protocolRequest, error) {
 	mt, charset := mediaType(r.Header.Get("Content-Type"))
 	switch mt {
 	case mtForm:
+		if !utf8Charset(charset) {
+			return nil, httpErrf(http.StatusUnsupportedMediaType, "charset %q is not supported: SPARQL requests must be UTF-8", charset)
+		}
 		body, err := x.readBody(x.h.cfg.maxRequestBytes)
 		if err != nil {
 			return nil, err

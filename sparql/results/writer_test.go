@@ -448,3 +448,19 @@ func TestCSVSingleEmptyColumn(t *testing.T) {
 		t.Errorf("%d records, %v", len(recs), err)
 	}
 }
+
+// A variable listed twice would repeat a name in JSON "vars" and a CSV column.
+func TestDuplicateVariableIsRejected(t *testing.T) {
+	for _, f := range []results.Format{results.FormatJSON, results.FormatXML, results.FormatCSV, results.FormatTSV} {
+		var buf bytes.Buffer
+		if err := results.Write(&buf, f, selectResult([]string{"g", "c", "g"})); !errors.Is(err, results.ErrDuplicateVariable) {
+			t.Errorf("%s: %v", f, err)
+		}
+		if _, err := results.NewWriter(&buf, f, []string{"a", "a"}); !errors.Is(err, results.ErrDuplicateVariable) {
+			t.Errorf("NewWriter %s: %v", f, err)
+		}
+		if buf.Len() != 0 {
+			t.Errorf("%s: output written on error", f)
+		}
+	}
+}

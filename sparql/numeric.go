@@ -135,6 +135,10 @@ func compareNumbers(a, b numeric) int {
 // is about 1200 significant digits.
 const maxDecimalBits = 4096
 
+// maxIntegerBits bounds a computed xsd:integer (about 19,700 digits) unless an
+// operand is already larger; the result is then an error, as for decimals.
+const maxIntegerBits = 1 << 16
+
 // minNormalFloat64 is the smallest positive normal float64, 2^-1022.
 const minNormalFloat64 = 2.2250738585072014e-308
 
@@ -328,6 +332,12 @@ func numericArithmetic(op string, a, b numeric) rdflibgo.Term {
 			r.Sub(a.i, b.i)
 		case "*":
 			r.Mul(a.i, b.i)
+		}
+		// A chain of ?v*?v doubles the size at every step; bound what is
+		// computed, as decimals are. Operands that are already larger (data)
+		// keep working with a small multiplier.
+		if r.BitLen() > max(maxIntegerBits, max(a.i.BitLen(), b.i.BitLen())+64) {
+			return nil
 		}
 		return numericLiteral(numeric{kind: numInteger, i: r})
 	}

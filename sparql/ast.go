@@ -249,6 +249,19 @@ type ParsedUpdate struct {
 	Operations []UpdateOperation
 	Prefixes   map[string]string
 	BaseURI    string
+
+	// scopes[i] is the prologue (PREFIX and BASE declarations) in force for
+	// Operations[i]: each operation of a request may redeclare them. Set by
+	// the parser; a ParsedUpdate built by hand has none and every operation
+	// then uses Prefixes and BaseURI. Never written after parsing, so one
+	// ParsedUpdate may be evaluated from several goroutines.
+	scopes []updateScope
+}
+
+// updateScope is the prologue of one update operation.
+type updateScope struct {
+	prefixes map[string]string
+	base     string
 }
 
 // UpdateOperation is a single SPARQL Update operation.
