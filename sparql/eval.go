@@ -1102,7 +1102,7 @@ func evalGraphPattern(ec *evalCtx, g *rdflibgo.Graph, gp *GraphPattern, prefixes
 		graphIRI = resolved.String()
 	}
 
-	if namedG, ok := namedGraphs[graphIRI]; ok {
+	if namedG, ok := ec.graphNamed(namedGraphs, graphIRI); ok {
 		return evalPattern(ec, namedG, gp.Pattern, prefixes, namedGraphs)
 	}
 	return nil

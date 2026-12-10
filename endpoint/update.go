@@ -24,8 +24,23 @@ func (x *exchange) update(req *protocolRequest) error {
 	if err := checkGraphRefs(u); err != nil {
 		return err
 	}
+	// Before normalizeGraphNames, which turns WITH <default> into no WITH at
+	// all: the combination with the protocol parameters is an error either way.
+	if len(req.defaultGraphs) > 0 || len(req.namedGraphs) > 0 {
+		for _, op := range u.Operations {
+			if m, ok := op.(*sparql.ModifyOp); ok && (m.With != "" || len(m.Using) > 0) {
+				return httpErrf(http.StatusBadRequest,
+					"using-graph-uri and using-named-graph-uri must not be combined with USING, USING NAMED or WITH in the update (SPARQL 1.1 Protocol §2.2.3)")
+			}
+		}
+	}
 	if err := normalizeGraphNames(u, u.BaseURI); err != nil {
 		return err
+	}
+	for _, op := range u.Operations {
+		if m, ok := op.(*sparql.ModifyOp); ok {
+			inheritBase(m.Where, u.BaseURI)
+		}
 	}
 
 	if len(req.defaultGraphs) > 0 || len(req.namedGraphs) > 0 {
@@ -37,12 +52,6 @@ func (x *exchange) update(req *protocolRequest) error {
 		}
 		for _, g := range req.namedGraphs {
 			using = append(using, sparql.UsingClause{IRI: g, Named: true})
-		}
-		for _, op := range u.Operations {
-			if m, ok := op.(*sparql.ModifyOp); ok && (m.With != "" || len(m.Using) > 0) {
-				return httpErrf(http.StatusBadRequest,
-					"using-graph-uri and using-named-graph-uri must not be combined with USING, USING NAMED or WITH in the update (SPARQL 1.1 Protocol §2.2.3)")
-			}
 		}
 		for _, op := range u.Operations {
 			switch m := op.(type) {
@@ -78,11 +87,7 @@ func (x *exchange) update(req *protocolRequest) error {
 		}
 		ds := *base
 		ds.Loader = h.cfg.loader
-		// USING <default> must read the default graph, which the engine only
-		// finds as a map entry. The entry is visible for this update alone.
-		removeAlias := aliasDefaultGraph(&ds, u)
 		uerr := sparql.EvalUpdateContext(ctx, &ds, u)
-		removeAlias()
 		// Committed whether the update failed or not, and not under the
 		// update's deadline: graphs it created must not be left half saved.
 		cerr := h.backend.commit(context.WithoutCancel(ctx), &ds)
@@ -239,33 +244,4 @@ func mgmtName(ref string, name func(string) string) string {
 		return n
 	}
 	return "DEFAULT"
-}
-
-// aliasDefaultGraph makes ds.NamedGraphs[store.DefaultGraphIRI] the default
-// graph when a USING clause names it, and returns the function that removes
-// the entry again. The engine builds a USING dataset from named graph entries
-// only, so without the entry the clause named a graph that did not exist and
-// the update matched nothing. The caller holds the write lock.
-func aliasDefaultGraph(ds *sparql.Dataset, u *sparql.ParsedUpdate) (remove func()) {
-	var used bool
-	for _, op := range u.Operations {
-		var us []sparql.UsingClause
-		switch o := op.(type) {
-		case *sparql.DeleteWhereOp:
-			us = o.Using
-		case *sparql.ModifyOp:
-			us = o.Using
-		}
-		for _, c := range us {
-			used = used || c.IRI == store.DefaultGraphIRI
-		}
-	}
-	if !used || ds.NamedGraphs == nil {
-		return func() {}
-	}
-	if _, taken := ds.NamedGraphs[store.DefaultGraphIRI]; taken {
-		return func() {}
-	}
-	ds.NamedGraphs[store.DefaultGraphIRI] = ds.Default
-	return func() { delete(ds.NamedGraphs, store.DefaultGraphIRI) }
 }

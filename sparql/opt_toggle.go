@@ -19,6 +19,9 @@ package sparql
 // read without synchronisation and must only be changed by a test that runs
 // none in parallel.
 var (
+	// offDefaultGraphName makes a constant GRAPH <default graph IRI> an
+	// ordinary, absent, named graph (default_graph_name.go).
+	offDefaultGraphName  bool
 	offMergeJoinedBGPs   bool
 	offBGPComponents     bool
 	offPreBoundJoinSubst bool

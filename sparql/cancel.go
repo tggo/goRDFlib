@@ -45,6 +45,9 @@ const cancelCheckInterval = 1024
 // It is not safe for concurrent use: one evaluation runs on one goroutine.
 type evalCtx struct {
 	ctx context.Context
+	// defaultName is the graph a constant GRAPH <store.DefaultGraphIRI> reads,
+	// nil when the dataset excludes the default graph (default_graph_name.go).
+	defaultName *rdflibgo.Graph
 	// args is the stack built-in function arguments are evaluated into
 	// (argSlots).
 	args []rdflibgo.Term
@@ -280,9 +283,13 @@ func EvalQueryContext(ctx context.Context, g *rdflibgo.Graph, q *ParsedQuery, in
 	// After snapshotting, never before: a FROM clause merges the graphs it
 	// names, and that read must go through the store's read snapshot like
 	// every other read the query makes.
+	restricted := len(q.DatasetClause) > 0
 	g, q, derr := applyDatasetClause(ec, g, q)
 	if derr != nil {
 		return nil, derr
+	}
+	if !restricted {
+		ec.setDefaultGraphName(g)
 	}
 	res, err := evalQuery(ec, g, q, initBindings)
 	if ferr := ec.failure(); ferr != nil {

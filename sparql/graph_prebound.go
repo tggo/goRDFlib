@@ -25,7 +25,7 @@ func evalGraphPatternPreBound(ec *evalCtx, gp *GraphPattern, pre map[string]rdfl
 		if u, ok := resolved.(rdflibgo.URIRef); ok {
 			iri = u.Value()
 		}
-		namedG, ok := namedGraphs[iri]
+		namedG, ok := ec.graphNamed(namedGraphs, iri)
 		if !ok {
 			return nil
 		}

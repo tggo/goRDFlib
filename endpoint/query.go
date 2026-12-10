@@ -76,6 +76,7 @@ func (x *exchange) query(req *protocolRequest) error {
 	if q.BaseURI == "" {
 		q.BaseURI = base
 	}
+	inheritBaseQuery(&q, q.BaseURI)
 	maxRows := h.cfg.maxResultRows
 	if maxRows > 0 && q.Type == "SELECT" && (q.Limit < 0 || q.Limit > maxRows) {
 		// One more than allowed tells an over-limit result from one that is
@@ -163,6 +164,10 @@ func (x *exchange) evaluate(ctx context.Context, q *sparql.ParsedQuery, req *pro
 		if err != nil {
 			return nil, storeError(ctx, err)
 		}
+		// The graph the engine gets is now the merge of the listed graphs, not
+		// the service's default graph, so the default graph's IRI names a
+		// graph only if the dataset lists it (datasetFor).
+		ctx = sparql.WithoutDefaultGraphName(ctx)
 	}
 	q.NamedGraphs = named
 	// The dataset is this layer's to build, not the engine's: protocol

@@ -9,6 +9,7 @@ import (
 	rdflibgo "github.com/tggo/goRDFlib"
 	"github.com/tggo/goRDFlib/graph"
 	"github.com/tggo/goRDFlib/internal/bnodes"
+	"github.com/tggo/goRDFlib/store"
 	"github.com/tggo/goRDFlib/term"
 )
 
@@ -60,6 +61,7 @@ func EvalUpdate(ds *Dataset, u *ParsedUpdate) error {
 // and can interleave with, the changes as they are applied.
 func EvalUpdateContext(ctx context.Context, ds *Dataset, u *ParsedUpdate) error {
 	ec := newEvalCtx(ctx)
+	ec.setDefaultGraphName(ds.Default)
 	for i, op := range u.Operations {
 		if ec.poll() {
 			return ec.failure()
@@ -165,6 +167,10 @@ func evalDeleteWhere(ec *evalCtx, ds *Dataset, op *DeleteWhereOp, prefixes map[s
 		if err != nil || ec.stop() {
 			return err
 		}
+		// USING defines the dataset: the default graph is outside it unless
+		// a USING NAMED lists it, so GRAPH <default IRI> reads nothing else.
+		defer func(g *rdflibgo.Graph) { ec.defaultName = g }(ec.defaultName)
+		ec.defaultName = nil
 	}
 
 	solutions := evalPattern(ec, queryGraph, pattern, prefixes, namedGraphs)
@@ -240,6 +246,10 @@ func evalModify(ec *evalCtx, ds *Dataset, op *ModifyOp, prefixes map[string]stri
 		if err != nil || ec.stop() {
 			return err
 		}
+		// USING defines the dataset: the default graph is outside it unless
+		// a USING NAMED lists it, so GRAPH <default IRI> reads nothing else.
+		defer func(g *rdflibgo.Graph) { ec.defaultName = g }(ec.defaultName)
+		ec.defaultName = nil
 	}
 
 	solutions := evalPattern(ec, queryGraph, op.Where, prefixes, namedGraphs)
@@ -478,6 +488,11 @@ func getOrCreateGraph(ec *evalCtx, ds *Dataset, name string) *rdflibgo.Graph {
 	if g, ok := ds.NamedGraphs[name]; ok {
 		return g
 	}
+	if name == store.DefaultGraphIRI && ds.Default != nil && !offDefaultGraphName {
+		// The default graph's own IRI names the default graph, not a new
+		// named graph (default_graph_name.go).
+		return ds.Default
+	}
 	g := rdflibgo.NewGraph()
 	if ds.NamedGraphs == nil {
 		ds.NamedGraphs = make(map[string]*rdflibgo.Graph)
@@ -570,6 +585,10 @@ func usingDataset(ec *evalCtx, ds *Dataset, using []UsingClause) (*rdflibgo.Grap
 	usedNamed := make(map[string]*rdflibgo.Graph)
 	for _, uc := range using {
 		ng, ok := ds.NamedGraphs[uc.IRI]
+		if !ok && uc.IRI == store.DefaultGraphIRI && ds.Default != nil && !offDefaultGraphName {
+			// USING <default graph IRI> reads the dataset's default graph.
+			ng, ok = ds.Default, true
+		}
 		if !ok {
 			continue
 		}
