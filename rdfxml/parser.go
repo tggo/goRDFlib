@@ -40,7 +40,10 @@ func Parse(ctx context.Context, g *rdflibgo.Graph, r io.Reader, opts ...Option) 
 	p := newParser(&cfg, func(s rdflibgo.Subject, pred rdflibgo.URIRef, o rdflibgo.Term) error {
 		return g.Add(ctx, s, pred, o)
 	})
-	return p.parse(r)
+	// The stopper polls ctx on every read, so a done context ends the parse
+	// even when the document is empty and no triple ever reaches g.Add.
+	p.stop = stream.New(ctx)
+	return p.parse(p.stop.Reader(r))
 }
 
 func newParser(cfg *config, sink TripleHandler) *rdfxmlParser {
@@ -245,7 +248,7 @@ func (p *rdfxmlParser) parseRDFRoot(decoder *xml.Decoder, root xml.StartElement)
 	rootLang := ""
 	for _, attr := range root.Attr {
 		if isXMLAttr(attr, "base") {
-			p.base = attr.Value
+			p.base = p.resolve(attr.Value) // against the base the caller gave
 		}
 		if isXMLAttr(attr, "lang") {
 			rootLang = attr.Value
@@ -304,7 +307,10 @@ func (p *rdfxmlParser) parseNodeElement(decoder *xml.Decoder, el xml.StartElemen
 		if isXMLAttr(attr, "lang") {
 			lang = attr.Value
 		} else if isXMLAttr(attr, "base") {
-			p.base = attr.Value
+			// xml:base is itself resolved against the base in scope
+			// (XML Base §4.2), so xml:base="sub/" below xml:base="http://e/a/"
+			// is http://e/a/sub/, not the relative "sub/".
+			p.base = p.resolve(attr.Value)
 		}
 		if attr.Name.Space == itsNS && attr.Name.Local == "version" {
 			its.version = attr.Value
@@ -355,6 +361,11 @@ func (p *rdfxmlParser) parseNodeElement(decoder *xml.Decoder, el xml.StartElemen
 	// Process property attributes on node element.
 	for _, attr := range el.Attr {
 		if isXMLNSAttr(attr) || isAnyXMLAttr(attr) {
+			continue
+		}
+		// its:version and its:dir set the direction context read above;
+		// they are not properties of the node.
+		if attr.Name.Space == itsNS {
 			continue
 		}
 		if isRDFAttr(attr) {
@@ -433,7 +444,10 @@ func (p *rdfxmlParser) parsePropertyElement(decoder *xml.Decoder, el xml.StartEl
 		if isXMLAttr(attr, "lang") {
 			lang = attr.Value
 		} else if isXMLAttr(attr, "base") {
-			p.base = attr.Value
+			// xml:base is itself resolved against the base in scope
+			// (XML Base §4.2), so xml:base="sub/" below xml:base="http://e/a/"
+			// is http://e/a/sub/, not the relative "sub/".
+			p.base = p.resolve(attr.Value)
 		}
 		if attr.Name.Space == itsNS && attr.Name.Local == "version" {
 			its.version = attr.Value
@@ -520,7 +534,7 @@ func (p *rdfxmlParser) parsePropertyElement(decoder *xml.Decoder, el xml.StartEl
 	// Case 1: rdf:resource or rdf:nodeID → resource property element.
 	if hasResource || nodeID != "" || len(propAttrs) > 0 {
 		// This is a resource-valued property or has property attributes.
-		if resource == "" && nodeID == "" && len(propAttrs) > 0 {
+		if !hasResource && nodeID == "" && len(propAttrs) > 0 {
 			// Empty property element with property attributes → create blank node.
 			obj := rdflibgo.NewBNode()
 			p.add(subj, pred, obj)
@@ -529,8 +543,7 @@ func (p *rdfxmlParser) parsePropertyElement(decoder *xml.Decoder, el xml.StartEl
 				p.emitReification(reifyID, subj, pred, obj)
 			}
 			p.emitAnnotation(annotationIRI, annotationNodeID, subj, pred, obj)
-			decoder.Skip()
-			return nil
+			return expectEmpty(decoder)
 		}
 		var obj rdflibgo.Term
 		if hasResource {
@@ -551,8 +564,7 @@ func (p *rdfxmlParser) parsePropertyElement(decoder *xml.Decoder, el xml.StartEl
 			p.emitReification(reifyID, subj, pred, obj)
 		}
 		p.emitAnnotation(annotationIRI, annotationNodeID, subj, pred, obj)
-		decoder.Skip()
-		return nil
+		return expectEmpty(decoder)
 	}
 
 	// Case 2: parseType="Resource"
@@ -714,8 +726,7 @@ func (p *rdfxmlParser) parseTripleParseType(decoder *xml.Decoder, subj rdflibgo.
 		// Per RDF 1.2 XML Syntax §3, parseType="Triple" is only recognized when
 		// rdf:version="1.2" is declared. Without it, the element is silently skipped
 		// (W3C test rdf12-xml-tt-01 confirms empty output).
-		decoder.Skip()
-		return nil
+		return decoder.Skip()
 	}
 
 	// Capture the inner triple instead of emitting it. A repeated triple
@@ -937,4 +948,28 @@ func skipToEnd(decoder *xml.Decoder) error {
 		}
 	}
 	return nil
+}
+
+// expectEmpty reads to the end tag of an emptyPropertyElt (RDF/XML syntax
+// §7.2.21): an element with rdf:resource, rdf:nodeID or property attributes
+// has no content, so a child element or text is an error. Skipping it
+// silently dropped what the author wrote there. White space and comments are
+// allowed.
+func expectEmpty(decoder *xml.Decoder) error {
+	for {
+		tok, err := decoder.Token()
+		if err != nil {
+			return err
+		}
+		switch t := tok.(type) {
+		case xml.StartElement:
+			return fmt.Errorf("rdf/xml: property element with rdf:resource, rdf:nodeID or property attributes must be empty, found child element <%s>", t.Name.Local)
+		case xml.CharData:
+			if len(strings.TrimSpace(string(t))) > 0 {
+				return fmt.Errorf("rdf/xml: property element with rdf:resource, rdf:nodeID or property attributes must be empty, found text %q", strings.TrimSpace(string(t)))
+			}
+		case xml.EndElement:
+			return nil
+		}
+	}
 }

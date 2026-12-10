@@ -200,7 +200,7 @@ func (p *turtleParser) readTripleTermInner() (rdflibgo.TripleTerm, error) {
 		return rdflibgo.TripleTerm{}, err
 	}
 
-	pred, err := p.readPredicate()
+	pred, err := p.readVerb()
 	if err != nil {
 		return rdflibgo.TripleTerm{}, err
 	}
@@ -278,7 +278,7 @@ func (p *turtleParser) readReifiedTripleInner() (rdflibgo.Subject, error) {
 		return nil, err
 	}
 
-	pred, err := p.readPredicate()
+	pred, err := p.readVerb()
 	if err != nil {
 		return nil, err
 	}
@@ -391,13 +391,8 @@ func (p *turtleParser) readReifiedInnerObject() (rdflibgo.Term, error) {
 	}
 
 	// Boolean keywords
-	if p.startsWith("true") && (p.pos+4 >= len(p.input) || isDelimiter(p.input[p.pos+4])) {
-		p.pos += 4
-		return rdflibgo.NewLiteral(true), nil
-	}
-	if p.startsWith("false") && (p.pos+5 >= len(p.input) || isDelimiter(p.input[p.pos+5])) {
-		p.pos += 5
-		return rdflibgo.NewLiteral(false), nil
+	if lit, ok := p.readBoolean(); ok {
+		return lit, nil
 	}
 
 	// Collection not allowed in reified triple
@@ -455,13 +450,8 @@ func (p *turtleParser) readTripleTermObject() (rdflibgo.Term, error) {
 			return lit, nil
 		}
 	}
-	if p.startsWith("true") && (p.pos+4 >= len(p.input) || isBoolTerminator(p.input[p.pos+4])) {
-		p.pos += 4
-		return rdflibgo.NewLiteral(true), nil
-	}
-	if p.startsWith("false") && (p.pos+5 >= len(p.input) || isBoolTerminator(p.input[p.pos+5])) {
-		p.pos += 5
-		return rdflibgo.NewLiteral(false), nil
+	if lit, ok := p.readBoolean(); ok {
+		return lit, nil
 	}
 
 	uri, err := p.readPrefixedName()

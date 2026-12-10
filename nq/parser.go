@@ -182,6 +182,9 @@ func parseNQLine(line string, lineNum int, h StreamHandler, qh QuadHandler, disp
 	if !p.Expect('.') {
 		return fmt.Errorf("line %d: expected '.'", lineNum)
 	}
+	if !p.AtEnd() {
+		return fmt.Errorf("line %d: unexpected %q after '.'; only white space or a comment may follow a statement", lineNum, p.Line[p.Pos:])
+	}
 
 	if dispatchQuadHandler && qh != nil {
 		qh(subj, pred, obj, graphCtx)

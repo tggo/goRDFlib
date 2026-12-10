@@ -142,6 +142,9 @@ func parseNTLine(line string, lineNum int, h TripleHandler, prov ProvenanceHandl
 	if !p.Expect('.') {
 		return fmt.Errorf("line %d: expected '.'", lineNum)
 	}
+	if !p.AtEnd() {
+		return fmt.Errorf("line %d: unexpected %q after '.'; only white space or a comment may follow a statement", lineNum, p.Line[p.Pos:])
+	}
 
 	if err := h(subj, pred, obj); err != nil {
 		return fmt.Errorf("line %d: %w", lineNum, err)

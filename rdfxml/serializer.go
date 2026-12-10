@@ -141,7 +141,9 @@ func (sw *xmlWriter) writeSubject(triples []rdflibgo.Triple) error {
 	remaining := make([]rdflibgo.Triple, 0, len(triples))
 	for _, t := range triples {
 		if elemName == "rdf:Description" && t.Predicate == rdflibgo.RDF.Type {
-			if u, ok := t.Object.(rdflibgo.URIRef); ok && !forbiddenNodeElementNames[u.Value()] {
+			if u, ok := t.Object.(rdflibgo.URIRef); ok && !forbiddenNodeElementNames[u.Value()] && u.Value() != rdfNS+"Description" {
+				// rdf:Description as a type is not a node element name: a typed node
+				// element <rdf:Description> asserts no rdf:type, so the triple would be lost.
 				if qn := sw.ns.qname(u.Value()); qn != "" {
 					elemName = qn
 					continue

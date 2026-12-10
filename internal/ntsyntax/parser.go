@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"strconv"
 	"strings"
+	"unicode"
 	"unicode/utf8"
 
 	rdflibgo "github.com/tggo/goRDFlib"
@@ -62,6 +63,16 @@ func (p *LineParser) Expect(ch byte) bool {
 		return true
 	}
 	return false
+}
+
+// AtEnd reports whether only white space or a comment is left on the line.
+// It is what must follow the closing '.' of a statement (N-Triples and
+// N-Quads §8: statement = ... "." and a line may end in a comment).
+func (p *LineParser) AtEnd() bool {
+	for p.Pos < len(p.Line) && (p.Line[p.Pos] == ' ' || p.Line[p.Pos] == '\t' || p.Line[p.Pos] == '\r') {
+		p.Pos++
+	}
+	return p.Pos >= len(p.Line) || p.Line[p.Pos] == '#'
 }
 
 // ReadSubject parses an IRI or blank node subject.
@@ -324,8 +335,8 @@ func (p *LineParser) ReadLiteral() (rdflibgo.Literal, error) {
 				if err != nil {
 					return rdflibgo.Literal{}, fmt.Errorf("line %d: invalid \\u escape", p.LineNum)
 				}
-				if code >= 0xD800 && code <= 0xDFFF {
-					return rdflibgo.Literal{}, fmt.Errorf("line %d: invalid surrogate in \\u escape", p.LineNum)
+				if code >= 0xD800 && code <= 0xDFFF || code > unicode.MaxRune {
+					return rdflibgo.Literal{}, fmt.Errorf("line %d: invalid code point in \\u escape", p.LineNum)
 				}
 				sb.WriteRune(rune(code))
 				p.Pos += 4
@@ -337,8 +348,8 @@ func (p *LineParser) ReadLiteral() (rdflibgo.Literal, error) {
 				if err != nil {
 					return rdflibgo.Literal{}, fmt.Errorf("line %d: invalid \\U escape", p.LineNum)
 				}
-				if code >= 0xD800 && code <= 0xDFFF {
-					return rdflibgo.Literal{}, fmt.Errorf("line %d: invalid surrogate in \\U escape", p.LineNum)
+				if code >= 0xD800 && code <= 0xDFFF || code > unicode.MaxRune {
+					return rdflibgo.Literal{}, fmt.Errorf("line %d: invalid code point in \\U escape (surrogate or above U+10FFFF)", p.LineNum)
 				}
 				sb.WriteRune(rune(code))
 				p.Pos += 8
@@ -375,7 +386,7 @@ func (p *LineParser) ReadLiteral() (rdflibgo.Literal, error) {
 		if p.Pos >= len(p.Line) || !isLetter(p.Line[p.Pos]) {
 			return rdflibgo.Literal{}, fmt.Errorf("line %d: invalid language tag: must start with a letter", p.LineNum)
 		}
-		for p.Pos < len(p.Line) && p.Line[p.Pos] != ' ' && p.Line[p.Pos] != '\t' && p.Line[p.Pos] != '.' {
+		for p.Pos < len(p.Line) && isLangTagByte(p.Line[p.Pos]) {
 			p.Pos++
 		}
 		langDir := p.Line[start:p.Pos]
@@ -456,8 +467,8 @@ func UnescapeIRI(s string) (string, error) {
 				if err != nil {
 					return "", fmt.Errorf("invalid \\u escape in IRI: %w", err)
 				}
-				if code >= 0xD800 && code <= 0xDFFF {
-					return "", fmt.Errorf("invalid surrogate in IRI escape")
+				if code >= 0xD800 && code <= 0xDFFF || code > unicode.MaxRune {
+					return "", fmt.Errorf("invalid code point in IRI escape (surrogate or above U+10FFFF)")
 				}
 				sb.WriteRune(rune(code))
 				i += 5
@@ -469,8 +480,8 @@ func UnescapeIRI(s string) (string, error) {
 				if err != nil {
 					return "", fmt.Errorf("invalid \\U escape in IRI: %w", err)
 				}
-				if code >= 0xD800 && code <= 0xDFFF {
-					return "", fmt.Errorf("invalid surrogate in IRI escape")
+				if code >= 0xD800 && code <= 0xDFFF || code > unicode.MaxRune {
+					return "", fmt.Errorf("invalid code point in IRI escape (surrogate or above U+10FFFF)")
 				}
 				sb.WriteRune(rune(code))
 				i += 9
@@ -509,6 +520,13 @@ func isValidLangTag(tag string) bool {
 		}
 	}
 	return true
+}
+
+// isLangTagByte is a byte a language tag can hold (LANGTAG, N-Triples §8:
+// [a-zA-Z]+ ('-' [a-zA-Z0-9]+)*). The scan ends at anything else, so a tag
+// stops at ')' or '<' instead of swallowing the rest of the line.
+func isLangTagByte(ch byte) bool {
+	return isLetter(ch) || (ch >= '0' && ch <= '9') || ch == '-'
 }
 
 func isLetter(ch byte) bool {

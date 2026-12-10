@@ -6,6 +6,7 @@ import (
 	"io"
 	"strconv"
 	"strings"
+	"unicode"
 	"unicode/utf8"
 
 	rdflibgo "github.com/tggo/goRDFlib"
@@ -72,6 +73,7 @@ type turtleParser struct {
 	provenance ProvenanceHandler
 	bnodes     bnodes.Scope
 	iris       *iricache.Cache // predicates and datatypes, issue #53
+	anonEmpty  bool            // the last [ ] read was the empty ANON
 	depth      int             // current nesting of [ ( << {| ; see enter
 	maxDepth   int
 }
@@ -240,19 +242,23 @@ func (p *turtleParser) sparqlBase() error {
 // the predicateObjectList is optional.
 // In Turtle 1.2, standalone reified triples << s p o >> . are also valid.
 func (p *turtleParser) tripleStatement() error {
+	p.skipWS()
+	standalone := p.startsStandaloneSubject()
+	bracket := p.pos < len(p.input) && p.input[p.pos] == '['
 	subj, err := p.readSubject()
 	if err != nil {
 		return err
 	}
+	if bracket && p.anonEmpty {
+		standalone = false // [] is ANON, not a blankNodePropertyList
+	}
 
 	p.skipWS()
-	// When the subject is a blank node property list [...] or a reified triple,
-	// the predicateObjectList is optional — may be followed by just '.'.
-	if p.pos < len(p.input) && p.input[p.pos] == '.' {
-		if _, isBNode := subj.(rdflibgo.BNode); isBNode {
-			p.pos++
-			return nil
-		}
+	// A blankNodePropertyList or a reifiedTriple subject may stand alone
+	// (Turtle 1.2 [6] triples); a plain subject, [] or a collection may not.
+	if standalone && p.pos < len(p.input) && p.input[p.pos] == '.' {
+		p.pos++
+		return nil
 	}
 
 	if err := p.predicateObjectList(subj); err != nil {
@@ -264,6 +270,16 @@ func (p *turtleParser) tripleStatement() error {
 		return p.errorf("expected '.' at end of triple")
 	}
 	return nil
+}
+
+// startsStandaloneSubject reports whether the subject at the cursor is a
+// '[' property list or a '<<' reified triple, the two that may be followed
+// by '.' with no predicateObjectList.
+func (p *turtleParser) startsStandaloneSubject() bool {
+	if p.pos >= len(p.input) {
+		return false
+	}
+	return p.input[p.pos] == '[' || strings.HasPrefix(p.input[p.pos:], "<<")
 }
 
 // predicateObjectList parses: verb objectList (';' verb objectList)*
@@ -449,13 +465,8 @@ func (p *turtleParser) readObject() (rdflibgo.Term, error) {
 	}
 
 	// Boolean keywords
-	if p.startsWith("true") && (p.pos+4 >= len(p.input) || isBoolTerminator(p.input[p.pos+4])) {
-		p.pos += 4
-		return rdflibgo.NewLiteral(true), nil
-	}
-	if p.startsWith("false") && (p.pos+5 >= len(p.input) || isBoolTerminator(p.input[p.pos+5])) {
-		p.pos += 5
-		return rdflibgo.NewLiteral(false), nil
+	if lit, ok := p.readBoolean(); ok {
+		return lit, nil
 	}
 
 	// Prefixed name
@@ -583,6 +594,7 @@ func (p *turtleParser) readBlankNodePropertyList() (rdflibgo.BNode, error) {
 	// Empty blank node []
 	if p.pos < len(p.input) && p.input[p.pos] == ']' {
 		p.pos++
+		p.anonEmpty = true
 		return b, nil
 	}
 
@@ -593,6 +605,7 @@ func (p *turtleParser) readBlankNodePropertyList() (rdflibgo.BNode, error) {
 	if !p.expect(']') {
 		return rdflibgo.BNode{}, p.errorf("expected ']'")
 	}
+	p.anonEmpty = false
 	return b, nil
 }
 
@@ -791,8 +804,8 @@ func (p *turtleParser) readUnicodeEscape(n int) (string, error) {
 		return "", p.errorf("invalid unicode escape: %s", hex)
 	}
 	// Reject surrogate code points (U+D800..U+DFFF).
-	if code >= 0xD800 && code <= 0xDFFF {
-		return "", p.errorf("invalid surrogate in unicode escape: %s", hex)
+	if code >= 0xD800 && code <= 0xDFFF || code > unicode.MaxRune {
+		return "", p.errorf("invalid code point (surrogate or above U+10FFFF) in unicode escape: %s", hex)
 	}
 	return string(rune(code)), nil
 }
@@ -936,9 +949,10 @@ func (p *turtleParser) readLocalName() (string, error) {
 		ch := p.input[p.pos]
 		if ch == '\\' && p.pos+1 < len(p.input) {
 			next := p.input[p.pos+1]
-			// Only reserved character escapes allowed in local names, not \u or \U.
-			if next == 'u' || next == 'U' {
-				return "", p.errorf("\\%c escape not allowed in local name", next)
+			// Only PN_LOCAL_ESC is allowed in a local name (Turtle [172s]);
+			// \u, \U and any other character would build an invalid IRI.
+			if !isLocalEscape(next) {
+				return "", p.errorf("\\%c is not a valid escape in a local name", next)
 			}
 			p.pos += 2
 			first = false
@@ -1061,8 +1075,8 @@ func (p *turtleParser) unescapeIRI(s string) (string, error) {
 				if err != nil {
 					return "", p.errorf("invalid \\u escape in IRI: %s", s[i+1:i+5])
 				}
-				if code >= 0xD800 && code <= 0xDFFF {
-					return "", p.errorf("invalid surrogate in IRI escape: %s", s[i+1:i+5])
+				if code >= 0xD800 && code <= 0xDFFF || code > unicode.MaxRune {
+					return "", p.errorf("invalid code point (surrogate or above U+10FFFF) in IRI escape: %s", s[i+1:i+5])
 				}
 				sb.WriteRune(rune(code))
 				i += 5
@@ -1074,8 +1088,8 @@ func (p *turtleParser) unescapeIRI(s string) (string, error) {
 				if err != nil {
 					return "", p.errorf("invalid \\U escape in IRI: %s", s[i+1:i+9])
 				}
-				if code >= 0xD800 && code <= 0xDFFF {
-					return "", p.errorf("invalid surrogate in IRI escape: %s", s[i+1:i+9])
+				if code >= 0xD800 && code <= 0xDFFF || code > unicode.MaxRune {
+					return "", p.errorf("invalid code point (surrogate or above U+10FFFF) in IRI escape: %s", s[i+1:i+9])
 				}
 				sb.WriteRune(rune(code))
 				i += 9
@@ -1098,12 +1112,6 @@ func (p *turtleParser) errorf(format string, args ...any) error {
 // ')' added for triple term <<(...true)>> parsing; '~' added for RDF 1.2 reifier syntax.
 func isDelimiter(ch byte) bool {
 	return ch == ' ' || ch == '\t' || ch == '\n' || ch == '\r' || ch == '<' || ch == '>' || ch == '"' || ch == '\'' || ch == '{' || ch == '}' || ch == '|' || ch == '^' || ch == '`' || ch == ')' || ch == '~'
-}
-
-// isBoolTerminator returns true for characters that terminate a boolean keyword (true/false).
-// Includes all delimiters plus '.', ';', ',' which are Turtle statement separators.
-func isBoolTerminator(ch byte) bool {
-	return isDelimiter(ch) || ch == '.' || ch == ';' || ch == ','
 }
 
 func isWhitespace(ch byte) bool {
@@ -1154,4 +1162,31 @@ func isAbsoluteIRI(s string) bool {
 		}
 	}
 	return true
+}
+
+// readBoolean reads the keyword true or false (Turtle [133s] BooleanLiteral).
+// The keyword ends at anything that could not continue a prefixed name, so
+// "true]", "true#c" and "true." end it while "trueish" and "true:x" do not.
+func (p *turtleParser) readBoolean() (rdflibgo.Literal, bool) {
+	for _, kw := range [...]string{"true", "false"} {
+		if !p.startsWith(kw) {
+			continue
+		}
+		end := p.pos + len(kw)
+		if end < len(p.input) {
+			r, _ := utf8.DecodeRuneInString(p.input[end:])
+			if isPNChar(r) || r == ':' || r == '%' || r == '\\' {
+				return rdflibgo.Literal{}, false
+			}
+		}
+		p.pos = end
+		return rdflibgo.NewLiteral(kw == "true"), true
+	}
+	return rdflibgo.Literal{}, false
+}
+
+// isLocalEscape reports whether ch may follow a backslash in a local name:
+// PN_LOCAL_ESC ::= '\\' ('_' | '~' | '.' | '-' | '!' | '$' | '&' | "'" | '(' | ')' | '*' | '+' | ',' | ';' | '=' | '/' | '?' | '#' | '@' | '%')
+func isLocalEscape(ch byte) bool {
+	return ch < 128 && strings.IndexByte("_~.-!$&'()*+,;=/?#@%", ch) >= 0
 }

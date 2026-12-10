@@ -793,14 +793,13 @@ func TestParse_TopLevelEmptyBracketGraph(t *testing.T) {
 	}
 }
 
-// TestParse_TopLevelBracketSubjectAlone exercises [] . (standalone).
+// TestParse_TopLevelBracketSubjectAlone: [] . is rejected, ANON needs a predicateObjectList.
 func TestParse_TopLevelBracketSubjectAlone(t *testing.T) {
 	const data = `
 @prefix ex: <http://example.org/> .
 [] .
 `
-	g := mustParse(t, data)
-	_ = g // no error expected
+	mustFail(t, data)
 }
 
 // TestParse_TopLevelReifiedStatement exercises reifiedTripleStatement at top level.

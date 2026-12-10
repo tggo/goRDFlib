@@ -922,9 +922,10 @@ func TestCovBracketGraphBlock(t *testing.T) {
 	}
 }
 
-// TestCovBracketSubjectDot covers [] . (standalone empty bnode subject).
+// TestCovBracketSubjectDot: [] . is an ANON subject with no predicateObjectList,
+// which the TriG grammar does not allow (only a [ ... ] property list may stand alone).
 func TestCovBracketSubjectDot(t *testing.T) {
-	mustParse(t, `@prefix ex: <http://example.org/> .
+	mustFail(t, `@prefix ex: <http://example.org/> .
 [] .`)
 }
 
@@ -1898,9 +1899,9 @@ func TestCovSubjectOrGraphBNodeGraphBlock(t *testing.T) {
 _:g1 { ex:s ex:p ex:o . }`)
 }
 
-// TestCovBracketSubjectDotOnly covers [] . (empty bnode subject with just dot).
+// TestCovBracketSubjectDotOnly: [] . is rejected (see TestCovBracketSubjectDot).
 func TestCovBracketSubjectDotOnlyTrig2(t *testing.T) {
-	mustParse(t, `[] .`)
+	mustFail(t, `[] .`)
 }
 
 // TestCovPredicateObjectListErrorInContinuation covers error after ; in pred-obj list.
@@ -2238,9 +2239,9 @@ func TestCovBNodePropListNoDotInBlockTrig(t *testing.T) {
 { [ ex:p "v" ] }`)
 }
 
-// TestCovEmptyBNodeStandaloneInBlock covers [] } (empty bnode, no pred, close brace).
+// TestCovEmptyBNodeStandaloneInBlock: [] } (empty bnode, no pred) is rejected.
 func TestCovEmptyBNodeStandaloneInBlockTrig(t *testing.T) {
-	mustParse(t, `{ [] }`)
+	mustFail(t, `{ [] }`)
 }
 
 // TestCovReifiedTripleMissingDot covers reified triple pred obj without dot.

@@ -6,6 +6,7 @@ import (
 	"io"
 	"strconv"
 	"strings"
+	"unicode"
 	"unicode/utf8"
 
 	rdflibgo "github.com/tggo/goRDFlib"
@@ -94,6 +95,7 @@ type trigParser struct {
 	provenance ProvenanceHandler
 	bnodes     bnodes.Scope
 	iris       *iricache.Cache // predicates and datatypes, issue #53
+	anonEmpty  bool            // the last [ ] read was the empty ANON
 	depth      int             // current nesting of [ ( << {| ; see enter
 	maxDepth   int
 }
@@ -232,26 +234,29 @@ func (p *trigParser) blockTripleStatement() error {
 		return p.errorf("unexpected end of input in graph block")
 	}
 
-	// Collections require a predicate-object list
+	// A blankNodePropertyList or a reifiedTriple subject may stand alone;
+	// a plain subject, [] or a collection needs a predicateObjectList.
+	standalone := p.input[p.pos] == '[' || strings.HasPrefix(p.input[p.pos:], "<<")
+	bracket := p.input[p.pos] == '['
 	isCollection := p.input[p.pos] == '('
 
 	subj, err := p.readSubject()
 	if err != nil {
 		return err
 	}
+	if bracket && p.anonEmpty {
+		standalone = false
+	}
 
 	p.skipWS()
-	// Blank node property list may stand alone (but not collections)
-	if p.pos < len(p.input) && (p.input[p.pos] == '.' || p.input[p.pos] == '}') {
-		if _, isBNode := subj.(rdflibgo.BNode); isBNode && !isCollection {
-			if p.pos < len(p.input) && p.input[p.pos] == '.' {
-				p.pos++
-			}
-			return nil
+	if standalone && p.pos < len(p.input) && (p.input[p.pos] == '.' || p.input[p.pos] == '}') {
+		if p.input[p.pos] == '.' {
+			p.pos++
 		}
-		if isCollection {
-			return p.errorf("standalone collection requires predicate-object list")
-		}
+		return nil
+	}
+	if isCollection && p.pos < len(p.input) && (p.input[p.pos] == '.' || p.input[p.pos] == '}') {
+		return p.errorf("standalone collection requires predicate-object list")
 	}
 
 	if err := p.predicateObjectList(subj); err != nil {
@@ -259,9 +264,15 @@ func (p *trigParser) blockTripleStatement() error {
 	}
 
 	p.skipWS()
-	// '.' is optional before '}'
+	// The statement ends with '.', or with the '}' that closes the block (the
+	// '.' is optional only there). Anything else is a second statement run
+	// together with the first: "s p o s2 p2 o2".
 	if p.pos < len(p.input) && p.input[p.pos] == '.' {
 		p.pos++
+		return nil
+	}
+	if p.pos >= len(p.input) || p.input[p.pos] != '}' {
+		return p.errorf("expected '.' or '}' at end of triple")
 	}
 	return nil
 }
@@ -344,13 +355,10 @@ func (p *trigParser) bracketSubjectOrGraph() error {
 			b := rdflibgo.NewBNode()
 			return p.wrappedGraphBlock(b)
 		}
-		// [] as subject
+		// [] as subject: ANON is not a blankNodePropertyList, so it needs
+		// a predicateObjectList.
 		b := rdflibgo.NewBNode()
 		p.skipWS()
-		if p.pos < len(p.input) && p.input[p.pos] == '.' {
-			p.pos++
-			return nil
-		}
 		if err := p.predicateObjectList(b); err != nil {
 			return err
 		}
@@ -490,7 +498,7 @@ func (p *trigParser) tripleStatement() error {
 	// When the subject is a blank node property list [...] or a reified triple,
 	// the predicateObjectList is optional.
 	if p.pos < len(p.input) && p.input[p.pos] == '.' {
-		if _, isBNode := subj.(rdflibgo.BNode); isBNode {
+		if _, isBNode := subj.(rdflibgo.BNode); isBNode && !p.anonEmpty {
 			p.pos++
 			return nil
 		}
@@ -685,13 +693,8 @@ func (p *trigParser) readObject() (rdflibgo.Term, error) {
 	}
 
 	// Boolean keywords
-	if p.startsWith("true") && (p.pos+4 >= len(p.input) || isDelimiter(p.input[p.pos+4])) {
-		p.pos += 4
-		return rdflibgo.NewLiteral(true), nil
-	}
-	if p.startsWith("false") && (p.pos+5 >= len(p.input) || isDelimiter(p.input[p.pos+5])) {
-		p.pos += 5
-		return rdflibgo.NewLiteral(false), nil
+	if lit, ok := p.readBoolean(); ok {
+		return lit, nil
 	}
 
 	// Prefixed name
@@ -811,6 +814,7 @@ func (p *trigParser) readBlankNodePropertyList() (rdflibgo.BNode, error) {
 
 	if p.pos < len(p.input) && p.input[p.pos] == ']' {
 		p.pos++
+		p.anonEmpty = true
 		return b, nil
 	}
 
@@ -821,6 +825,7 @@ func (p *trigParser) readBlankNodePropertyList() (rdflibgo.BNode, error) {
 	if !p.expect(']') {
 		return rdflibgo.BNode{}, p.errorf("expected ']'")
 	}
+	p.anonEmpty = false
 	return b, nil
 }
 
@@ -1012,8 +1017,8 @@ func (p *trigParser) readUnicodeEscape(n int) (string, error) {
 	if err != nil {
 		return "", p.errorf("invalid unicode escape: %s", hex)
 	}
-	if code >= 0xD800 && code <= 0xDFFF {
-		return "", p.errorf("invalid surrogate in unicode escape: %s", hex)
+	if code >= 0xD800 && code <= 0xDFFF || code > unicode.MaxRune {
+		return "", p.errorf("invalid code point (surrogate or above U+10FFFF) in unicode escape: %s", hex)
 	}
 	return string(rune(code)), nil
 }
@@ -1230,8 +1235,9 @@ func (p *trigParser) readLocalName() (string, error) {
 		ch := p.input[p.pos]
 		if ch == '\\' && p.pos+1 < len(p.input) {
 			next := p.input[p.pos+1]
-			if next == 'u' || next == 'U' {
-				return "", p.errorf("\\%c escape not allowed in local name", next)
+			// Only PN_LOCAL_ESC is allowed in a local name (Turtle [172s]).
+			if !isLocalEscape(next) {
+				return "", p.errorf("\\%c is not a valid escape in a local name", next)
 			}
 			p.pos += 2
 			first = false
@@ -1319,8 +1325,14 @@ func (p *trigParser) matchKeywordCI(kw string) bool {
 		return true
 	}
 	ch := p.input[after]
-	// Keyword can be followed by whitespace, '<' (for BASE<url>), or ':' (for PREFIX:)
-	return isWhitespace(ch) || ch == '<' || ch == ':'
+	// A keyword ends at white space or '<' (BASE<url>). PREFIX:<url> is the
+	// one case where ':' ends it, and only when '<' follows at once: in any
+	// other case "prefix:a", "graph:a", "base:a" and "version:a" are
+	// prefixed names (Turtle [137s]: a prefix may be spelled like a keyword).
+	if ch == ':' {
+		return kw == "PREFIX" && after+1 < len(p.input) && p.input[after+1] == '<'
+	}
+	return isWhitespace(ch) || ch == '<'
 }
 
 // resolveIRI resolves iri against the current base per RFC 3986 §5.2, on the
@@ -1350,8 +1362,8 @@ func (p *trigParser) unescapeIRI(s string) (string, error) {
 				if err != nil {
 					return "", p.errorf("invalid \\u escape in IRI: %s", s[i+1:i+5])
 				}
-				if code >= 0xD800 && code <= 0xDFFF {
-					return "", p.errorf("invalid surrogate in IRI escape: %s", s[i+1:i+5])
+				if code >= 0xD800 && code <= 0xDFFF || code > unicode.MaxRune {
+					return "", p.errorf("invalid code point (surrogate or above U+10FFFF) in IRI escape: %s", s[i+1:i+5])
 				}
 				sb.WriteRune(rune(code))
 				i += 5
@@ -1363,8 +1375,8 @@ func (p *trigParser) unescapeIRI(s string) (string, error) {
 				if err != nil {
 					return "", p.errorf("invalid \\U escape in IRI: %s", s[i+1:i+9])
 				}
-				if code >= 0xD800 && code <= 0xDFFF {
-					return "", p.errorf("invalid surrogate in IRI escape: %s", s[i+1:i+9])
+				if code >= 0xD800 && code <= 0xDFFF || code > unicode.MaxRune {
+					return "", p.errorf("invalid code point (surrogate or above U+10FFFF) in IRI escape: %s", s[i+1:i+9])
 				}
 				sb.WriteRune(rune(code))
 				i += 9
@@ -1452,4 +1464,31 @@ func isAbsoluteIRI(s string) bool {
 		}
 	}
 	return true
+}
+
+// readBoolean reads the keyword true or false (Turtle [133s] BooleanLiteral).
+// The keyword ends at anything that could not continue a prefixed name, so
+// "true]", "true#c" and "true." end it while "trueish" and "true:x" do not.
+func (p *trigParser) readBoolean() (rdflibgo.Literal, bool) {
+	for _, kw := range [...]string{"true", "false"} {
+		if !p.startsWith(kw) {
+			continue
+		}
+		end := p.pos + len(kw)
+		if end < len(p.input) {
+			r, _ := utf8.DecodeRuneInString(p.input[end:])
+			if isPNChar(r) || r == ':' || r == '%' || r == '\\' {
+				return rdflibgo.Literal{}, false
+			}
+		}
+		p.pos = end
+		return rdflibgo.NewLiteral(kw == "true"), true
+	}
+	return rdflibgo.Literal{}, false
+}
+
+// isLocalEscape reports whether ch may follow a backslash in a local name
+// (PN_LOCAL_ESC, Turtle [172s]).
+func isLocalEscape(ch byte) bool {
+	return ch < 128 && strings.IndexByte("_~.-!$&'()*+,;=/?#@%", ch) >= 0
 }

@@ -578,7 +578,7 @@ func (ts *trigState) literalStr(l rdflibgo.Literal) string {
 		dtN3 := l.Datatype().N3()
 		dtQName := qnameOrFull(l.Datatype(), ts.usedNS, ts.base)
 		if dtQName != dtN3 {
-			return strings.Replace(n3, "^^"+dtN3, "^^"+dtQName, 1)
+			return replaceDatatypeSuffix(n3, dtN3, dtQName)
 		}
 	}
 	return n3
@@ -764,4 +764,15 @@ func isValidLocalName(s string) bool {
 		return false
 	}
 	return true
+}
+
+// replaceDatatypeSuffix swaps the trailing "^^<datatype>" of a literal's N3
+// form for its prefixed name. It must touch the suffix only: a lexical form
+// may itself contain the text "^^<datatype>", and replacing the first
+// occurrence rewrote the string's content.
+func replaceDatatypeSuffix(n3, dtN3, dtQName string) string {
+	if !strings.HasSuffix(n3, "^^"+dtN3) {
+		return n3
+	}
+	return n3[:len(n3)-len(dtN3)] + dtQName
 }
