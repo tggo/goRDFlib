@@ -255,12 +255,40 @@ func (m *model) addRDFSAxioms() {
 			}
 		}
 	}
-	// Triple terms are propositions (RDF 1.2 Semantics, RDFS interpretations).
+	// Triple terms are propositions. RDF 1.2 Semantics §9 (RDFS interpretations):
+	// "If exist x,y,z such that IT(x,z,y)=r then <r,I(rdfs:Proposition)> is in
+	// IEXT(I(rdf:type))", and rdfs14a holds for every S, even empty. The rule
+	// needs IT(x,z,y) to be defined, so a triple term denotes only when its
+	// three components do. An ill-typed literal has no denotation (§7: IL is
+	// partial), hence a triple term holding one, at any depth, is no
+	// proposition. Whether the term occurs in the premise does not matter.
+	denotes := make(map[int]bool)
 	for id := range m.nodes {
-		if m.nodes[id].kind == nodeTripleTerm {
+		if m.nodes[id].kind == nodeTripleTerm && m.denotes(id, denotes) {
 			m.add(id, v.typ, v.proposition)
 		}
 	}
+}
+
+// denotes reports whether node id has a denotation: everything does except an
+// ill-typed literal (a recognized datatype, a lexical form outside its space)
+// and a triple term that holds one at any depth. memo caches answers, since
+// interned triple terms form a DAG whose shared parts would otherwise be
+// walked once per path.
+func (m *model) denotes(id int, memo map[int]bool) bool {
+	if d, ok := memo[id]; ok {
+		return d
+	}
+	n := m.nodes[id]
+	d := true
+	switch n.kind {
+	case nodeLiteral:
+		d = !(n.spec != nil && n.val == nil)
+	case nodeTripleTerm:
+		d = m.denotes(n.parts[0], memo) && m.denotes(n.parts[1], memo) && m.denotes(n.parts[2], memo)
+	}
+	memo[id] = d
+	return d
 }
 
 // typeLiterals gives every literal of the premise the datatypes whose value

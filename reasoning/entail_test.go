@@ -7,6 +7,7 @@ import (
 	"testing"
 
 	"github.com/tggo/goRDFlib/graph"
+	"github.com/tggo/goRDFlib/term"
 	"github.com/tggo/goRDFlib/turtle"
 )
 
@@ -196,5 +197,52 @@ func TestEntailsCancelled(t *testing.T) {
 	g := ttl(t, ":a :p :b .")
 	if _, err := Entails(ctx, g, g, WithSemantics(RDFSEntailment)); !errors.Is(err, context.Canceled) {
 		t.Fatalf("err = %v, want context.Canceled", err)
+	}
+}
+
+// TestEntailsPropositionNeedsDenotation: rdfs:Proposition comes from "If exist
+// x,y,z such that IT(x,z,y)=r then <r,I(rdfs:Proposition)> is in
+// IEXT(I(rdf:type))" (RDF 1.2 Semantics §9), and rdfs14a holds for every S,
+// even empty. IT(x,z,y) needs x and y to denote, and an ill-typed literal has
+// no denotation (§7), so a triple term holding one at any depth is no
+// proposition, whether or not the premise mentions it. Turtle cannot write a
+// triple-term subject, so the conclusions are built in Go.
+func TestEntailsPropositionNeedsDenotation(t *testing.T) {
+	iri := func(s string) term.URIRef { return term.NewURIRefUnsafe("http://example.org/" + s) }
+	lit := func(lex string) term.Literal {
+		return term.NewLiteral(lex, term.WithDatatype(term.NewURIRefUnsafe(nsXSD+"integer")))
+	}
+	tt := func(o term.Term) term.TripleTerm { return term.NewTripleTerm(iri("a"), iri("b"), o) }
+	proposition := func(sub term.Subject) *graph.Graph {
+		g := graph.NewGraph()
+		if err := g.Add(t.Context(), sub, term.NewURIRefUnsafe(nsRDF+"type"), term.NewURIRefUnsafe(nsRDFS+"Proposition")); err != nil {
+			t.Fatal(err)
+		}
+		return g
+	}
+	tests := []struct {
+		name    string
+		premise string
+		subject term.TripleTerm
+		want    bool
+	}{
+		{"well-typed literal, term absent from the premise (rdfs14a)", `:s :p :o .`, tt(lit("5")), true},
+		{"ill-typed literal, term absent from the premise", `:s :p :o .`, tt(lit("x")), false},
+		{"ill-typed literal nested one level deeper", `:s :p :o .`, tt(tt(lit("x"))), false},
+		{"ill-typed literal nested two levels deeper", `:s :p :o .`, tt(tt(tt(lit("x")))), false},
+		{"well-typed literal nested two levels deeper", `:s :p :o .`, tt(tt(tt(lit("5")))), true},
+		{"ill-typed literal, premise has the well-typed sibling", `:s :p <<( :a :b 5 )>> .`, tt(lit("x")), false},
+	}
+	for _, tc := range tests {
+		t.Run(tc.name, func(t *testing.T) {
+			got, err := Entails(t.Context(), ttl(t, tc.premise), proposition(tc.subject),
+				WithSemantics(RDFSEntailment), WithRecognizedDatatypes(xsdInt...))
+			if err != nil {
+				t.Fatal(err)
+			}
+			if got != tc.want {
+				t.Errorf("Entails = %v, want %v", got, tc.want)
+			}
+		})
 	}
 }
