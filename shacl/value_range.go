@@ -2,6 +2,7 @@ package shacl
 
 import (
 	"math/big"
+	"regexp"
 	"strings"
 	"time"
 )
@@ -71,11 +72,22 @@ func compareLiterals(a, b Term) (int, bool) {
 		return compareDates(a.Value(), b.Value())
 	}
 
-	if aDt == bDt {
+	if aDt == XSD+"boolean" && bDt == XSD+"boolean" {
+		return compareBooleans(a.Value(), b.Value())
+	}
+
+	// Strings are ordered only when neither has a language tag: two
+	// language-tagged strings are not comparable in SPARQL (and so in SHACL),
+	// whatever their tags, and the order of tags would be arbitrary anyway.
+	if isPlainString(a) && isPlainString(b) {
 		return strings.Compare(a.Value(), b.Value()), true
 	}
 
 	return 0, false
+}
+
+func isPlainString(t Term) bool {
+	return t.Language() == "" && (t.Datatype() == XSD+"string" || t.Datatype() == "")
 }
 
 func isNumericType(dt string) bool {
@@ -91,16 +103,72 @@ func isNumericType(dt string) bool {
 }
 
 func isDateType(dt string) bool {
-	return dt == XSD+"date" || dt == XSD+"dateTime"
+	return dt == XSD+"date" || dt == XSD+"dateTime" || dt == XSD+"dateTimeStamp"
 }
 
+// parseNumber reads an XSD numeric lexical form. inf is -1 or +1 for -INF and
+// INF (xsd:float/double only); nan reports NaN. A form outside the XSD
+// grammar ("1/2", "0x10", "1_0", which big.Rat would accept) is not ok.
+func parseNumber(s string) (r *big.Rat, inf int, nan, ok bool) {
+	if !xsdFloatRe.MatchString(s) {
+		return nil, 0, false, false
+	}
+	switch s {
+	case "NaN":
+		return nil, 0, true, true
+	case "INF", "+INF":
+		return nil, 1, false, true
+	case "-INF":
+		return nil, -1, false, true
+	}
+	r, ok = new(big.Rat).SetString(s)
+	return r, 0, false, ok
+}
+
+// compareNumeric orders two numeric lexical forms. NaN is unordered with
+// everything (XPath op:numeric-less-than is false both ways), so it is not ok
+// and the constraint reports a violation. INF compares above every finite value.
 func compareNumeric(a, b string) (int, bool) {
-	ra, ok1 := new(big.Rat).SetString(a)
-	rb, ok2 := new(big.Rat).SetString(b)
+	ra, ia, na, ok1 := parseNumber(a)
+	rb, ib, nb, ok2 := parseNumber(b)
+	if !ok1 || !ok2 || na || nb {
+		return 0, false
+	}
+	if ia != 0 || ib != 0 {
+		return cmpInt(ia, ib), true
+	}
+	return ra.Cmp(rb), true
+}
+
+func cmpInt(a, b int) int {
+	switch {
+	case a < b:
+		return -1
+	case a > b:
+		return 1
+	}
+	return 0
+}
+
+// compareBooleans orders false < true (XPath op:boolean-less-than). "0" and
+// "1" are the other lexical forms; anything else is ill-typed and unordered.
+func compareBooleans(a, b string) (int, bool) {
+	va, ok1 := booleanValue(a)
+	vb, ok2 := booleanValue(b)
 	if !ok1 || !ok2 {
 		return 0, false
 	}
-	return ra.Cmp(rb), true
+	return cmpInt(va, vb), true
+}
+
+func booleanValue(s string) (int, bool) {
+	switch s {
+	case "true", "1":
+		return 1, true
+	case "false", "0":
+		return 0, true
+	}
+	return 0, false
 }
 
 func compareDates(a, b string) (int, bool) {
@@ -139,15 +207,10 @@ func parseTime(s string, formats []string) (time.Time, bool) {
 	return time.Time{}, false
 }
 
+var timezoneSuffixRe = regexp.MustCompile(`(?:Z|[+-]\d\d:\d\d)$`)
+
+// hasTimezone reports an explicit timezone: "Z" or "+hh:mm" / "-hh:mm" at the
+// end. A date's own "-dd" is not one ("2020-01-01" has no timezone).
 func hasTimezone(s string) bool {
-	if strings.HasSuffix(s, "Z") {
-		return true
-	}
-	if len(s) >= 6 {
-		c := s[len(s)-6]
-		if c == '+' || c == '-' {
-			return true
-		}
-	}
-	return false
+	return timezoneSuffixRe.MatchString(s)
 }

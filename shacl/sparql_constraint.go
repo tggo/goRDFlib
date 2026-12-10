@@ -75,14 +75,10 @@ func (c *SPARQLConstraint) Evaluate(ctx *evalContext, shape *Shape, focusNode Te
 	}
 
 	// Provide shapes graph as a named graph for GRAPH ?shapesGraph { ... }
-	var namedGraphs map[string]*graph.Graph
-	if ctx.shapesGraph != nil && ctx.shapesGraph.baseURI != "" {
-		sg, err := rdfOf(ctx.goContext(), ctx.shapesGraph)
-		if err != nil {
-			ctx.guard.fail(err)
-			return nil
-		}
-		namedGraphs = map[string]*graph.Graph{ctx.shapesGraph.baseURI: sg}
+	namedGraphs, err := ctx.shapesGraphDataset()
+	if err != nil {
+		ctx.guard.fail(err)
+		return nil
 	}
 
 	rows, err := executeSPARQL(ctx.goContext(), ctx.dataGraph, query, initBindings, namedGraphs, ctx.sparqlFuncs())
@@ -136,4 +132,19 @@ func (c *SPARQLConstraint) Evaluate(ctx *evalContext, shape *Shape, focusNode Te
 		results = append(results, r)
 	}
 	return results
+}
+
+// shapesGraphDataset returns the shapes graph as the named graph that
+// $shapesGraph names, for GRAPH ?shapesGraph { ... } in a SPARQL constraint or
+// a component validator. It is nil when the shapes graph has no base IRI to be
+// named by.
+func (ctx *evalContext) shapesGraphDataset() (map[string]*graph.Graph, error) {
+	if ctx.shapesGraph == nil || ctx.shapesGraph.baseURI == "" {
+		return nil, nil
+	}
+	sg, err := rdfOf(ctx.goContext(), ctx.shapesGraph)
+	if err != nil {
+		return nil, err
+	}
+	return map[string]*graph.Graph{ctx.shapesGraph.baseURI: sg}, nil
 }

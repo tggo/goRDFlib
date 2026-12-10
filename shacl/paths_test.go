@@ -459,9 +459,9 @@ func TestTransitiveClose_Cycle(t *testing.T) {
 	got := transitiveClose(g, sub, IRI(ex+"a"), true)
 	assertTermValues(t, got, []string{ex + "a", ex + "b", ex + "c"})
 
-	// oneOrMore: focus is marked visited before BFS, so c->a won't re-add a
+	// oneOrMore: c->a reaches a in three steps, so a is in the result (RDFLIB-34)
 	got = transitiveClose(g, sub, IRI(ex+"a"), false)
-	assertTermValues(t, got, []string{ex + "b", ex + "c"})
+	assertTermValues(t, got, []string{ex + "a", ex + "b", ex + "c"})
 }
 
 func TestTransitiveClose_NoEdges(t *testing.T) {

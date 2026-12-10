@@ -1,7 +1,9 @@
 package shacl
 
 import (
+	"fmt"
 	"regexp"
+	"strings"
 	"unicode/utf8"
 )
 
@@ -61,15 +63,56 @@ type PatternConstraint struct {
 // NewPatternConstraint creates a PatternConstraint with a pre-compiled regex.
 // Returns nil if the pattern is invalid.
 func NewPatternConstraint(pattern, flags string) *PatternConstraint {
-	pat := pattern
-	if flags != "" {
-		pat = "(?" + flags + ")" + pat
-	}
-	re, err := regexp.Compile(pat)
+	re, err := compilePattern(pattern, flags)
 	if err != nil {
 		return nil
 	}
 	return &PatternConstraint{Pattern: pattern, Flags: flags, re: re}
+}
+
+// compilePattern compiles a sh:pattern with its sh:flags. The flags are the
+// SPARQL REGEX ones: s, m, i and x. Go has no x, so it is applied here by
+// dropping unescaped whitespace outside character classes (XPath 3.1
+// §5.6.1.1). Any other flag is an error, not silently ignored.
+func compilePattern(pattern, flags string) (*regexp.Regexp, error) {
+	goFlags := ""
+	for _, f := range flags {
+		switch f {
+		case 's', 'm', 'i':
+			goFlags += string(f)
+		case 'x':
+			pattern = stripPatternSpace(pattern)
+		default:
+			return nil, fmt.Errorf("unsupported regex flag %q (use s, m, i or x)", f)
+		}
+	}
+	if goFlags != "" {
+		pattern = "(?" + goFlags + ")" + pattern
+	}
+	return regexp.Compile(pattern)
+}
+
+func stripPatternSpace(p string) string {
+	var b strings.Builder
+	inClass := false
+	for i := 0; i < len(p); i++ {
+		c := p[i]
+		switch {
+		case c == '\\' && i+1 < len(p):
+			b.WriteByte(c)
+			i++
+			b.WriteByte(p[i])
+			continue
+		case c == '[':
+			inClass = true
+		case c == ']':
+			inClass = false
+		case !inClass && (c == ' ' || c == '\t' || c == '\n' || c == '\r'):
+			continue
+		}
+		b.WriteByte(c)
+	}
+	return b.String()
 }
 
 func (c *PatternConstraint) ComponentIRI() string {
@@ -79,7 +122,8 @@ func (c *PatternConstraint) ComponentIRI() string {
 func (c *PatternConstraint) Evaluate(ctx *evalContext, shape *Shape, focusNode Term, valueNodes []Term) []ValidationResult {
 	var results []ValidationResult
 	for _, vn := range valueNodes {
-		if !c.re.MatchString(vn.Value()) {
+		// A blank node has no string value (SHACL §4.3.3), so it never matches.
+		if vn.IsBlank() || !c.re.MatchString(vn.Value()) {
 			results = append(results, makeResult(shape, focusNode, vn, c.ComponentIRI()))
 		}
 	}
@@ -117,14 +161,18 @@ func matchesLanguage(lang string, allowed []string) bool {
 	return false
 }
 
+// langMatches is SPARQL langMatches (RFC 4647 basic filtering, as SHACL
+// §4.2.1 defines sh:languageIn): case-insensitive, "*" matches any non-empty
+// tag, and a range matches itself and any tag that extends it after a "-".
+// The caller has already rejected an empty tag.
 func langMatches(lang, tag string) bool {
-	if lang == tag {
+	if tag == "*" {
+		return lang != ""
+	}
+	if strings.EqualFold(lang, tag) {
 		return true
 	}
-	if len(lang) > len(tag) && lang[:len(tag)] == tag && lang[len(tag)] == '-' {
-		return true
-	}
-	return false
+	return len(lang) > len(tag) && strings.EqualFold(lang[:len(tag)], tag) && lang[len(tag)] == '-'
 }
 
 // UniqueLangConstraint implements sh:uniqueLang.

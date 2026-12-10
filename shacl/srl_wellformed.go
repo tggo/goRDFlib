@@ -92,13 +92,12 @@ func checkSequence(elems []SRLBodyElement, v0 srlVarSet) (srlVarSet, error) {
 }
 
 func checkGroup(g SRLBodyElement, vin srlVarSet) error {
-	gk := srlVarSet{}
-	for _, k := range g.GroupKeys {
-		if vin[k] {
-			gk[k] = true
-		}
-	}
-	inner, err := checkSequence(g.GroupBody, gk)
+	// The group pattern is evaluated as a subquery (srl_sparql.go group): it
+	// sees nothing bound outside it, so each key must be bound by the pattern
+	// itself. Seeding the check with the outer-bound keys accepted a pattern
+	// that never binds ?k, whose group then has an unbound key and infers
+	// nothing.
+	inner, err := checkSequence(g.GroupBody, srlVarSet{})
 	if err != nil {
 		return fmt.Errorf("in GROUP: %w", err)
 	}

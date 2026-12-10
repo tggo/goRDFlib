@@ -515,7 +515,13 @@ func parseShapeBasic(g *Graph, s *Shape, shapes map[string]*Shape) {
 	propPred := IRI(SH + "property")
 	for _, pn := range g.Objects(id, propPred) {
 		ps := getOrCreate(shapes, pn)
-		ps.IsProperty = true
+		// Written only when it changes: parseAdHocShape runs this during
+		// validation, where ps may be a shape shared with other goroutines
+		// (CompiledShapes), and a write of the value it already has is still
+		// a data race.
+		if !ps.IsProperty {
+			ps.IsProperty = true
+		}
 		s.Properties = append(s.Properties, ps)
 	}
 

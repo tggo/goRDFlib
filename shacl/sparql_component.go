@@ -46,19 +46,24 @@ func (c *SPARQLComponentConstraint) Evaluate(ctx *evalContext, shape *Shape, foc
 func (c *SPARQLComponentConstraint) evaluateASK(ctx *evalContext, shape *Shape, focusNode Term, valueNodes []Term, queryTemplate string) []ValidationResult {
 	var results []ValidationResult
 
+	named, err := ctx.shapesGraphDataset()
+	if err != nil {
+		ctx.guard.fail(err)
+		return nil
+	}
 	for _, value := range valueNodes {
-		bindings, initBindings := c.buildBindings(shape, focusNode, value)
-		if err := checkPreBound(queryTemplate, bindings, initBindings); err != nil {
+		bindings, initBindings := c.buildBindings(ctx, shape, focusNode, value)
+		if err := checkComponentPreBound(queryTemplate, bindings, initBindings); err != nil {
 			ctx.guard.fail(err)
 			return nil
 		}
 		query := preBindQuery(queryTemplate, bindings)
 
-		askResult, err := executeSPARQLAsk(ctx.goContext(), ctx.dataGraph, query, initBindings, nil, ctx.sparqlFuncs())
+		askResult, err := executeSPARQLAsk(ctx.goContext(), ctx.dataGraph, query, initBindings, named, ctx.sparqlFuncs())
 		if err != nil {
 			ctx.guard.fail(err)
 			ctx.reportMalformed(c, c.ComponentNode, err)
-			results = append(results, c.result(shape, focusNode, value, nil))
+			results = append(results, c.failedResult(shape, focusNode, value))
 			continue
 		}
 
@@ -71,18 +76,23 @@ func (c *SPARQLComponentConstraint) evaluateASK(ctx *evalContext, shape *Shape, 
 }
 
 func (c *SPARQLComponentConstraint) evaluateSELECT(ctx *evalContext, shape *Shape, focusNode Term, valueNodes []Term, queryTemplate string) []ValidationResult {
-	bindings, initBindings := c.buildBindings(shape, focusNode, Term{})
-	if err := checkPreBound(queryTemplate, bindings, initBindings); err != nil {
+	named, err := ctx.shapesGraphDataset()
+	if err != nil {
+		ctx.guard.fail(err)
+		return nil
+	}
+	bindings, initBindings := c.buildBindings(ctx, shape, focusNode, Term{})
+	if err := checkComponentPreBound(queryTemplate, bindings, initBindings); err != nil {
 		ctx.guard.fail(err)
 		return nil
 	}
 	query := preBindQuery(queryTemplate, bindings)
 
-	rows, err := executeSPARQL(ctx.goContext(), ctx.dataGraph, query, initBindings, nil, ctx.sparqlFuncs())
+	rows, err := executeSPARQL(ctx.goContext(), ctx.dataGraph, query, initBindings, named, ctx.sparqlFuncs())
 	if err != nil {
 		ctx.guard.fail(err)
 		ctx.reportMalformed(c, c.ComponentNode, err)
-		return []ValidationResult{c.result(shape, focusNode, focusNode, nil)}
+		return []ValidationResult{c.failedResult(shape, focusNode, focusNode)}
 	}
 
 	var results []ValidationResult
@@ -132,11 +142,21 @@ func (c *SPARQLComponentConstraint) result(shape *Shape, focusNode, value Term, 
 	return r
 }
 
+// failedResult is the result for a query that could not run. It carries no
+// annotations: it reports a failure, not a solution, and a default such as
+// ex:team "core" would pass it off as an ordinary violation to whoever routes
+// by annotation (the same rule as SPARQLConstraint).
+func (c *SPARQLComponentConstraint) failedResult(shape *Shape, focusNode, value Term) ValidationResult {
+	r := c.result(shape, focusNode, value, nil)
+	r.Annotations = nil
+	return r
+}
+
 // buildBindings returns the pre-bound variables split into textual bindings
 // (IRI/literal values spliced into query text) and initial bindings
 // (blank-node values, which cannot be referenced by label in SPARQL query
 // text — see preBindTerm).
-func (c *SPARQLComponentConstraint) buildBindings(shape *Shape, focusNode, value Term) (map[string]string, map[string]term.Term) {
+func (c *SPARQLComponentConstraint) buildBindings(ctx *evalContext, shape *Shape, focusNode, value Term) (map[string]string, map[string]term.Term) {
 	bindings := map[string]string{}
 	initBindings := map[string]term.Term{}
 	preBindTerm(bindings, initBindings, "this", focusNode)
@@ -150,6 +170,9 @@ func (c *SPARQLComponentConstraint) buildBindings(shape *Shape, focusNode, value
 	}
 
 	preBindTerm(bindings, initBindings, "currentShape", shape.ID)
+	if ctx.shapesGraph != nil && ctx.shapesGraph.baseURI != "" {
+		initBindings["shapesGraph"] = term.NewURIRefUnsafe(ctx.shapesGraph.baseURI)
+	}
 
 	// Bind parameter values
 	for _, param := range c.Parameters {
@@ -169,12 +192,22 @@ func parseConstraintComponents(g *Graph) []componentDef {
 
 	constraintCompType := IRI(SH + "ConstraintComponent")
 	var components []componentDef
+	// A node typed both sh:ConstraintComponent and a subclass of it, or typed
+	// with two subclasses, is one component: listing it twice would run its
+	// validator twice and report every violation twice.
+	seen := make(map[string]bool)
+	add := func(node Term) {
+		if key := node.String(); !seen[key] {
+			seen[key] = true
+			if cd := parseOneComponent(g, node); cd != nil {
+				components = append(components, *cd)
+			}
+		}
+	}
 
 	// Direct instances
 	for _, t := range g.All(nil, &typePred, &constraintCompType) {
-		if cd := parseOneComponent(g, t.Subject); cd != nil {
-			components = append(components, *cd)
-		}
+		add(t.Subject)
 	}
 
 	// Instances of subclasses of sh:ConstraintComponent
@@ -182,9 +215,7 @@ func parseConstraintComponents(g *Graph) []componentDef {
 	for _, t := range g.All(nil, &subClassPred, &constraintCompType) {
 		subClass := t.Subject
 		for _, inst := range g.All(nil, &typePred, &subClass) {
-			if cd := parseOneComponent(g, inst.Subject); cd != nil {
-				components = append(components, *cd)
-			}
+			add(inst.Subject)
 		}
 	}
 
@@ -328,4 +359,15 @@ func resolvePrefixesForValidator(g *Graph, cd componentDef, vd *validatorDef) st
 	vn := vals[0]
 
 	return resolvePrefixes(g, vn)
+}
+
+// checkComponentPreBound applies the pre-binding restrictions to a validator.
+// $PATH is text, not a variable, so it is substituted before the check: a
+// template with `$PATH+` does not parse as written, and a query that does not
+// parse passes the check — which let a MINUS through.
+func checkComponentPreBound(queryTemplate string, bindings map[string]string, initBindings map[string]term.Term) error {
+	if path, ok := bindings["PATH"]; ok {
+		queryTemplate = preBindQuery(queryTemplate, map[string]string{"PATH": path})
+	}
+	return checkPreBound(queryTemplate, bindings, initBindings)
 }

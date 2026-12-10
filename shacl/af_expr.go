@@ -1,6 +1,7 @@
 package shacl
 
 import (
+	"context"
 	"fmt"
 
 	"github.com/tggo/goRDFlib/term"
@@ -186,7 +187,12 @@ func (e *afFunctionExpr) Eval(ctx *nodeExprContext) []Term {
 
 	var out []Term
 	seen := make(map[string]bool)
-	for _, args := range cartesian(argSets) {
+	combos, err := cartesian(ctx.goContext(), argSets, maxFunctionCombinations)
+	if err != nil {
+		ctx.af.cfg.report(fmt.Errorf("%w: a function call: %w", ErrMalformedExpression, err))
+		return nil
+	}
+	for _, args := range combos {
 		res, err := e.Fn.call(ctx.goContext(), ctx.af, args, 1, ctx.guard.fail)
 		if err != nil {
 			ctx.af.cfg.report(err)
@@ -204,22 +210,35 @@ func (e *afFunctionExpr) Eval(ctx *nodeExprContext) []Term {
 	return out
 }
 
+// maxFunctionCombinations bounds the argument combinations one function call
+// expands to. A call over ten arguments of a hundred values each would be 10^20
+// calls; the product is checked before anything is allocated.
+const maxFunctionCombinations = 100_000
+
 // cartesian returns every combination taking one element from each set, in
-// row-major order so the result is deterministic.
-func cartesian(sets [][]term.Term) [][]term.Term {
+// row-major order so the result is deterministic. It fails, building nothing,
+// when there would be more than limit combinations, and stops when ctx is done.
+func cartesian(ctx context.Context, sets [][]term.Term, limit int) ([][]term.Term, error) {
 	if len(sets) == 0 {
-		return [][]term.Term{{}}
+		return [][]term.Term{{}}, nil
 	}
 	total := 1
 	for _, s := range sets {
-		total *= len(s)
-		if total == 0 {
-			return nil
+		if len(s) == 0 {
+			return nil, nil
 		}
+		// Overflow-safe: total*len(s) > limit without computing it.
+		if total > limit/len(s) {
+			return nil, fmt.Errorf("the arguments expand to more than %d combinations; narrow the argument expressions", limit)
+		}
+		total *= len(s)
 	}
 	out := make([][]term.Term, 0, total)
 	idx := make([]int, len(sets))
 	for {
+		if err := stopped(ctx); err != nil {
+			return nil, err
+		}
 		row := make([]term.Term, len(sets))
 		for i, s := range sets {
 			row[i] = s[idx[i]]
@@ -236,7 +255,7 @@ func cartesian(sets [][]term.Term) [][]term.Term {
 			i--
 		}
 		if i < 0 {
-			return out
+			return out, nil
 		}
 	}
 }

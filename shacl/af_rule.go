@@ -58,69 +58,88 @@ type ruleGroup struct {
 // later shapes. When the context is done, or a query or a write fails, the pass
 // stops: err is set and problems is nil.
 func (ctx *afContext) applyRules(groups []ruleGroup) (total int, problems []error, err error) {
-	for _, group := range groups {
-		if serr := stopped(ctx.ctx); serr != nil {
-			return total, nil, serr
+	seen := make(map[string]bool)
+	// A shape one of whose rules failed stops iterating after that round (it
+	// is not run again), as it did when each shape iterated on its own.
+	failed := make(map[string]bool)
+	for round := 0; ; round++ {
+		roundAdded := 0
+		var productive []ruleGroup
+		for _, group := range groups {
+			if failed[group.shapeID.String()] {
+				continue
+			}
+			if serr := stopped(ctx.ctx); serr != nil {
+				return total, nil, serr
+			}
+			added, groupProblems := ctx.applyGroup(group)
+			total += added
+			roundAdded += added
+			if added > 0 {
+				productive = append(productive, group)
+			}
+			if ferr := ctx.failure(); ferr != nil && stopped(ctx.ctx) == nil {
+				return total, nil, ferr
+			}
+			if serr := stopped(ctx.ctx); serr != nil {
+				// A rule whose query was cut short inferred less than it should
+				// have; the run is reported as stopped, not as a malformed rule.
+				return total, nil, serr
+			}
+			if len(groupProblems) > 0 {
+				failed[group.shapeID.String()] = true
+			}
+			// The same malformed rule fails the same way in every round.
+			for _, p := range groupProblems {
+				if msg := p.Error(); !seen[msg] {
+					seen[msg] = true
+					problems = append(problems, p)
+				}
+			}
 		}
-		added, groupProblems := ctx.applyGroup(group)
-		total += added
-		if ferr := ctx.failure(); ferr != nil && stopped(ctx.ctx) == nil {
-			return total, nil, ferr
+
+		if !ctx.cfg.ruleIteration || roundAdded == 0 {
+			return total, problems, nil
 		}
-		if serr := stopped(ctx.ctx); serr != nil {
-			// A rule whose query was cut short inferred less than it should
-			// have; the run is reported as stopped, not as a malformed rule.
-			return total, nil, serr
+		if round+1 >= ctx.cfg.ruleIterationLimit {
+			for _, group := range productive {
+				problems = append(problems, fmt.Errorf("%w: the rules of %s were still producing triples after %d rounds; raise it with WithRuleIterationLimit, or drop WithRuleIteration to make a single ordered pass",
+					ErrRuleIterationLimit, group.shapeID, ctx.cfg.ruleIterationLimit))
+			}
+			return total, problems, nil
 		}
-		problems = append(problems, groupProblems...)
 	}
-	return total, problems, nil
 }
 
-// applyGroup runs one shape's rules. It returns how many triples were added,
-// and one error for each rule that failed or the iteration limit error. When
-// the context is done, or a query or a write fails, it returns early with no
-// error: applyRules checks for that.
+// applyGroup runs one shape's rules once, in sh:order. It returns how many
+// triples were added and one error for each rule that failed. When the context
+// is done, or a query or a write fails, it returns early with no error:
+// applyRules checks for that.
 //
-// Without WithRuleIteration this is a single ordered pass, which is what the
-// spec describes and what pySHACL does by default. With it, the pass repeats
-// while it keeps producing triples, bounded by the iteration limit.
+// Repeating the pass until nothing is added (WithRuleIteration) is applyRules'
+// job, and it repeats the pass over all shapes together: a rule of one shape
+// may feed a rule of another.
 func (ctx *afContext) applyGroup(group ruleGroup) (int, []error) {
-	total := 0
-	for round := 0; ; round++ {
-		if round >= ctx.cfg.ruleIterationLimit {
-			return total, []error{fmt.Errorf("%w: the rules of %s were still producing triples after %d rounds; raise it with WithRuleIterationLimit, or drop WithRuleIteration to make a single ordered pass",
-				ErrRuleIterationLimit, group.shapeID, ctx.cfg.ruleIterationLimit)}
+	// The evaluation context is rebuilt each pass: a rule that inferred an
+	// rdf:type changes which nodes the next pass's targets select.
+	eval := ctx.evalCtx()
+	added := 0
+	var problems []error
+	for i := range group.rules {
+		if stopped(ctx.ctx) != nil {
+			return added, nil
 		}
-
-		// The evaluation context is rebuilt each round: a rule that inferred an
-		// rdf:type changes which nodes the next round's targets select.
-		eval := ctx.evalCtx()
-		added := 0
-		var problems []error
-		for i := range group.rules {
-			if stopped(ctx.ctx) != nil {
-				return total + added, nil
-			}
-			n, err := ctx.applyRule(eval, group.shapeID, &group.rules[i])
-			ctx.fail(eval.guard.err) // a query of a condition or target failed
-			added += n
-			if ctx.failure() != nil && stopped(ctx.ctx) == nil {
-				return total + added, nil
-			}
-			if err != nil {
-				problems = append(problems, err)
-			}
+		n, err := ctx.applyRule(eval, group.shapeID, &group.rules[i])
+		ctx.fail(eval.guard.err) // a query of a condition or target failed
+		added += n
+		if ctx.failure() != nil && stopped(ctx.ctx) == nil {
+			return added, nil
 		}
-		total += added
-
-		if len(problems) > 0 {
-			return total, problems
-		}
-		if added == 0 || !ctx.cfg.ruleIteration {
-			return total, nil
+		if err != nil {
+			problems = append(problems, err)
 		}
 	}
+	return added, problems
 }
 
 func (ctx *afContext) applyRule(eval *evalContext, shapeID Term, rule *afRule) (int, error) {
@@ -145,6 +164,17 @@ func (ctx *afContext) applyRule(eval *evalContext, shapeID Term, rule *afRule) (
 // sh:condition of the rule.
 func (ctx *afContext) applicableFocusNodes(eval *evalContext, shape *Shape, rule *afRule) []Term {
 	focusNodes := resolveTargets(eval, shape)
+	// A deactivated shape (sh:deactivated, constant or a node expression per
+	// focus node) takes part in nothing, rules included (SHACL 2.1.5).
+	if shape.Deactivated || !shape.deactivatedNode.IsNone() {
+		kept := focusNodes[:0:0]
+		for _, fn := range focusNodes {
+			if !eval.isDeactivated(shape, fn) {
+				kept = append(kept, fn)
+			}
+		}
+		focusNodes = kept
+	}
 	if len(rule.conditions) == 0 {
 		return focusNodes
 	}

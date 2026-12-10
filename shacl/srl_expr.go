@@ -157,7 +157,7 @@ func (l *srlLexer) scanConstraint() (string, error) {
 		return "", fmt.Errorf("unterminated expression starting at position %d: missing ')'", start)
 	}
 	l.pos = end
-	return l.input[start:end], nil
+	return stripExprComments(l.input[start:end]), nil
 }
 
 // scanAssignedExpr reads the expression of SET ( ?v := expr ): everything up
@@ -169,11 +169,34 @@ func (l *srlLexer) scanAssignedExpr() (string, error) {
 		return "", fmt.Errorf("unterminated SET starting at position %d: missing ')'", start)
 	}
 	l.pos = end
-	expr := strings.TrimSpace(l.input[start : end-1])
+	expr := strings.TrimSpace(stripExprComments(l.input[start : end-1]))
 	if expr == "" {
 		return "", fmt.Errorf("empty expression in SET at position %d", start)
 	}
 	return expr, nil
+}
+
+// stripExprComments removes # comments from expression text, keeping the line
+// breaks. The text is later written inside BIND ( ... AS ?v ) or FILTER ... and
+// a comment left in it would swallow what the translation writes after it.
+func stripExprComments(text string) string {
+	if !strings.Contains(text, "#") {
+		return text
+	}
+	sc := exprScanner{in: text}
+	var b strings.Builder
+	for i := 0; i < len(text); {
+		if j := sc.skipAtom(i); j != i {
+			if text[i] != '#' {
+				b.WriteString(text[i:j])
+			}
+			i = j
+			continue
+		}
+		b.WriteByte(text[i])
+		i++
+	}
+	return b.String()
 }
 
 // blankLiterals returns text with strings, IRIs and comments replaced by

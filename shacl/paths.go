@@ -176,6 +176,9 @@ func evalInversePath(g *Graph, sub *PropertyPath, focus Term) []Term {
 		candidates[t.Subject.TermKey()] = t.Subject
 		candidates[t.Object.TermKey()] = t.Object
 	}
+	// The focus node itself is a candidate even when no triple mentions it:
+	// under a zero-or-more path it reaches itself.
+	candidates[focus.TermKey()] = focus
 	var result []Term
 	seen := make(map[string]bool)
 	for _, node := range candidates {
@@ -238,8 +241,9 @@ func transitiveClose(g *Graph, sub *PropertyPath, focus Term, includeSelf bool) 
 		result = append(result, focus)
 		queue = append(queue, focus)
 	} else {
-		// Seed with first step only
-		visited[focus.TermKey()] = true // don't revisit focus
+		// Seed with first step only. The focus is not pre-marked: a self-loop
+		// or a cycle back to it reaches it in one or more steps, so it belongs
+		// in the result.
 		for _, v := range evalPath(g, sub, focus) {
 			key := v.TermKey()
 			if !visited[key] {

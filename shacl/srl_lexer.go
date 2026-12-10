@@ -480,6 +480,14 @@ func (l *srlLexer) scanBNode() (srlToken, error) {
 func (l *srlLexer) scanNumber() (srlToken, error) {
 	start := l.pos
 	kind := srlTokInteger
+	digits := func() int {
+		n := 0
+		for l.pos < len(l.input) && l.input[l.pos] >= '0' && l.input[l.pos] <= '9' {
+			l.pos++
+			n++
+		}
+		return n
+	}
 
 	// Optional sign
 	if l.pos < len(l.input) && (l.input[l.pos] == '+' || l.input[l.pos] == '-') {
@@ -487,31 +495,31 @@ func (l *srlLexer) scanNumber() (srlToken, error) {
 	}
 
 	// Integer part
-	for l.pos < len(l.input) && l.input[l.pos] >= '0' && l.input[l.pos] <= '9' {
-		l.pos++
-	}
+	intDigits := digits()
 
 	// Decimal part
+	fracDigits := 0
 	if l.pos < len(l.input) && l.input[l.pos] == '.' {
 		next := l.pos + 1
 		if next < len(l.input) && l.input[next] >= '0' && l.input[next] <= '9' {
 			kind = srlTokDecimal
 			l.pos++
-			for l.pos < len(l.input) && l.input[l.pos] >= '0' && l.input[l.pos] <= '9' {
-				l.pos++
-			}
+			fracDigits = digits()
 		}
 	}
+	if intDigits == 0 && fracDigits == 0 {
+		return srlToken{}, fmt.Errorf("%q at position %d is not a number: a sign must be followed by digits", l.input[start:l.pos], start)
+	}
 
-	// Exponent
+	// Exponent: needs digits (1e5, not 1e)
 	if l.pos < len(l.input) && (l.input[l.pos] == 'e' || l.input[l.pos] == 'E') {
 		kind = srlTokDouble
 		l.pos++
 		if l.pos < len(l.input) && (l.input[l.pos] == '+' || l.input[l.pos] == '-') {
 			l.pos++
 		}
-		for l.pos < len(l.input) && l.input[l.pos] >= '0' && l.input[l.pos] <= '9' {
-			l.pos++
+		if digits() == 0 {
+			return srlToken{}, fmt.Errorf("%q at position %d is not a number: the exponent has no digits", l.input[start:l.pos], start)
 		}
 	}
 

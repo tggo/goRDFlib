@@ -45,6 +45,7 @@ func illFormedShapes(g *Graph, shapes map[string]*Shape) []error {
 					ErrIllFormedShape, s.ID, e))
 			}
 		}
+		errs = append(errs, illFormedPatterns(g, s)...)
 		if !s.IsProperty {
 			continue
 		}
@@ -97,4 +98,23 @@ func (c *config) checkShapes(problems []error) error {
 		c.report(err)
 	}
 	return nil
+}
+
+// illFormedPatterns reports a sh:pattern that does not compile, or whose
+// sh:flags is not one of s, m, i, x. Such a constraint cannot be evaluated,
+// and without this report it would just vanish and the shape would accept
+// what it was written to reject.
+func illFormedPatterns(g *Graph, s *Shape) []error {
+	var errs []error
+	flags := ""
+	if fv := g.Objects(s.ID, IRI(SH+"flags")); len(fv) > 0 {
+		flags = fv[0].Value()
+	}
+	for _, p := range g.Objects(s.ID, IRI(SH+"pattern")) {
+		if _, err := compilePattern(p.Value(), flags); err != nil {
+			errs = append(errs, fmt.Errorf("%w: shape %s has the sh:pattern %q that cannot be used: %v; the constraint is not checked",
+				ErrIllFormedShape, s.ID, p.Value(), err))
+		}
+	}
+	return errs
 }

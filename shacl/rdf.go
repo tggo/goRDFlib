@@ -176,6 +176,15 @@ func Literal(value, datatype, language string) Term {
 	if datatype == "" && language == "" {
 		datatype = XSD + "string"
 	}
+	// A loaded literal carries rdf:langString (fromRDFLib); build the same,
+	// or Equal and every index lookup would tell them apart.
+	if datatype == "" && language != "" {
+		if strings.Contains(language, "--") {
+			datatype = RDF + "dirLangString"
+		} else {
+			datatype = RDF + "langString"
+		}
+	}
 	return Term{kind: TermLiteral, value: value, datatype: datatype, language: language}
 }
 
@@ -898,13 +907,29 @@ func (g *Graph) Add(ctx context.Context, s, p, o Term) error {
 	if g.over != nil {
 		return fmt.Errorf("%w: Add on an overlay graph", ErrReadOnly)
 	}
-	g.invalidateIndexes()
+	// Keep a built index up to date instead of discarding it: a caller that
+	// adds a triple and then reads (SHACL-AF rules do, per inferred triple)
+	// would otherwise rebuild the whole index every time, which is quadratic
+	// in the number of triples added. A triple term has more bookkeeping
+	// (reifies) and takes the discard path.
+	idx := g.idx.Load()
+	if idx == nil || s.IsTriple() || o.IsTriple() {
+		g.invalidateIndexes()
+		idx = nil
+	}
 	rg, err := g.rdf(ctx)
 	if err != nil {
+		g.invalidateIndexes()
 		return err
 	}
 	if err := rg.Add(ctx, toSubject(s), toURIRef(p), toTerm(o)); err != nil {
+		g.invalidateIndexes()
 		return fmt.Errorf("shacl: adding a triple: %w", err)
+	}
+	if idx != nil {
+		g.idxMu.Lock()
+		idx.insert(s, p, o)
+		g.idxMu.Unlock()
 	}
 	return nil
 }

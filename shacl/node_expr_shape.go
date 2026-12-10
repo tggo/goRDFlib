@@ -178,14 +178,44 @@ func parseAdHocShape(g *Graph, node Term, shapesMap map[string]*Shape) *Shape {
 	if s, ok := shapesMap[node.String()]; ok {
 		return s
 	}
-	s := &Shape{ID: node}
+	// The same reading as a declared shape (parseShapeBasic): severity,
+	// sh:deactivated, sh:closed, sh:ignoredProperties, sh:values,
+	// sh:defaultValue and messages all apply to an inline shape too.
+	s := &Shape{ID: node, Severity: SHViolation}
+	parseShapeBasic(g, s, shapesMap)
 	s.Constraints = parseConstraints(g, s, shapesMap)
-	s.Properties = parsePropertyShapes(g, s.ID, shapesMap)
-	if len(s.Constraints) == 0 && len(s.Properties) == 0 {
+	s.Properties = parseAdHocProperties(g, s, shapesMap)
+	if len(s.Constraints) == 0 && len(s.Properties) == 0 && !s.Closed && !s.ClosedByTypes {
 		return nil
 	}
 	shapesMap[node.String()] = s
 	return s
+}
+
+// parseAdHocProperties completes the sh:property shapes of an inline shape.
+// parseShapeBasic created each one in shapesMap if it was not there; a property
+// shape that is already parsed (it has a path or constraints) is used as it is,
+// never replaced by a second parse, so what the shapes graph says about it
+// (severity, deactivated, annotations) is kept.
+func parseAdHocProperties(g *Graph, s *Shape, shapesMap map[string]*Shape) []*Shape {
+	work := append([]*Shape(nil), s.Properties...)
+	for len(work) > 0 {
+		ps := work[0]
+		work = work[1:]
+		if ps.Path == nil && ps.Constraints == nil {
+			// Created by parseShapeBasic just now: fill it in.
+			parseShapeBasic(g, ps, shapesMap)
+			ps.Constraints = parseConstraints(g, ps, shapesMap)
+			work = append(work, ps.Properties...)
+		}
+	}
+	var result []*Shape
+	for _, ps := range s.Properties {
+		if len(ps.Constraints) > 0 || ps.Path != nil {
+			result = append(result, ps)
+		}
+	}
+	return result
 }
 
 // parsePropertyShapes parses sh:property shapes for ad-hoc shapes.

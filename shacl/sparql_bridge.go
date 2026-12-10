@@ -366,58 +366,81 @@ func writeDeclared(g *Graph, node Term, sb *strings.Builder, seen map[string]boo
 
 // normalizeDollarVars replaces $varName with ?varName in a SPARQL query,
 // since $ and ? are interchangeable in SPARQL but our parser only supports ?.
+//
+// It leaves alone what is not a variable: IRI references (<http://x/$a>),
+// string literals in all four quote forms (an escaped quote or backslash does
+// not end one), and comments.
 func normalizeDollarVars(query string) string {
 	var sb strings.Builder
 	sb.Grow(len(query))
-	inString := false
-	var stringDelim byte
 	for i := 0; i < len(query); i++ {
 		c := query[i]
-		// Track string literals to avoid replacing $ inside strings
-		if !inString && (c == '"' || c == '\'') {
-			// Check for triple-quoted strings
-			if i+2 < len(query) && query[i+1] == c && query[i+2] == c {
-				inString = true
-				stringDelim = c
+		switch {
+		case c == '"' || c == '\'':
+			end := stringLiteralEnd(query, i)
+			sb.WriteString(query[i:end])
+			i = end - 1
+		case c == '<':
+			if end := iriRefEnd(query, i); end > 0 {
+				sb.WriteString(query[i:end])
+				i = end - 1
+			} else {
 				sb.WriteByte(c)
-				sb.WriteByte(c)
-				sb.WriteByte(c)
-				i += 2
-				continue
 			}
-			inString = true
-			stringDelim = c
-			sb.WriteByte(c)
-			continue
-		}
-		if inString {
-			if c == stringDelim {
-				// Check for end of triple-quoted string
-				if i+2 < len(query) && query[i+1] == stringDelim && query[i+2] == stringDelim {
-					inString = false
-					sb.WriteByte(c)
-					sb.WriteByte(c)
-					sb.WriteByte(c)
-					i += 2
-					continue
-				}
-				// Single quote end
-				if stringDelim != query[i] || (i > 0 && query[i-1] == '\\') {
-					sb.WriteByte(c)
-					continue
-				}
-				inString = false
+		case c == '#':
+			end := strings.IndexByte(query[i:], '\n')
+			if end < 0 {
+				end = len(query) - i
 			}
-			sb.WriteByte(c)
-			continue
-		}
-		if c == '$' && i+1 < len(query) && isVarStartChar(query[i+1]) {
+			sb.WriteString(query[i : i+end])
+			i += end - 1
+		case c == '$' && i+1 < len(query) && isVarStartChar(query[i+1]):
 			sb.WriteByte('?')
-		} else {
+		default:
 			sb.WriteByte(c)
 		}
 	}
 	return sb.String()
+}
+
+// stringLiteralEnd returns the index just past the string literal that opens at
+// query[start] (single or triple quoted, with either quote), or len(query) if it
+// is not closed.
+func stringLiteralEnd(query string, start int) int {
+	q := query[start]
+	long := strings.HasPrefix(query[start:], string([]byte{q, q, q}))
+	i := start + 1
+	if long {
+		i = start + 3
+	}
+	for i < len(query) {
+		switch {
+		case query[i] == '\\':
+			i += 2
+		case long && query[i] == q && strings.HasPrefix(query[i:], string([]byte{q, q, q})):
+			return i + 3
+		case !long && query[i] == q:
+			return i + 1
+		default:
+			i++
+		}
+	}
+	return len(query)
+}
+
+// iriRefEnd returns the index just past the IRIREF that opens at query[start],
+// or 0 if what follows '<' is not one (then '<' is the less-than operator). An
+// IRIREF holds no whitespace and none of < " { } | ^ ` \ (SPARQL grammar [139]).
+func iriRefEnd(query string, start int) int {
+	for i := start + 1; i < len(query); i++ {
+		switch query[i] {
+		case '>':
+			return i + 1
+		case '<', '"', '{', '}', '|', '^', '`', '\\', ' ', '\t', '\n', '\r':
+			return 0
+		}
+	}
+	return 0
 }
 
 func isVarStartChar(c byte) bool {

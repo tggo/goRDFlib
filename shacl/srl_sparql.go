@@ -32,11 +32,12 @@ type ruleQuery struct {
 	b      strings.Builder
 	bnodes map[string]string // body blank node label -> variable
 	n      int               // counter for generated names
+	prefix string            // prefix of generated variable names, unused by the rule
 }
 
 // buildRuleQuery returns the SPARQL text that evaluates the body of rule.
 func buildRuleQuery(rule SRLRule) string {
-	q := &ruleQuery{bnodes: map[string]string{}}
+	q := &ruleQuery{bnodes: map[string]string{}, prefix: generatedVarPrefix(rule)}
 	body := q.sequence(rule.Body, false)
 	return rule.prologue + "SELECT * WHERE " + body
 }
@@ -97,7 +98,7 @@ func (q *ruleQuery) group(g SRLBodyElement, useBase bool) string {
 		// Without keys there is exactly one group, even over no solutions;
 		// an aggregate is what makes the engine form it.
 		q.n++
-		fmt.Fprintf(&proj, "(COUNT(*) AS ?srl_group_%d) ", q.n)
+		fmt.Fprintf(&proj, "(COUNT(*) AS ?%sgroup_%d) ", q.prefix, q.n)
 	}
 	out := "{ SELECT " + proj.String() + "WHERE " + q.sequence(g.GroupBody, useBase)
 	if len(g.GroupKeys) > 0 {
@@ -140,7 +141,7 @@ func (q *ruleQuery) term(t SRLTerm) string {
 	case SRLTermBlankNode:
 		v, ok := q.bnodes[t.Value]
 		if !ok {
-			v = "?srl_bnode_" + strconv.Itoa(len(q.bnodes))
+			v = "?" + q.prefix + "bnode_" + strconv.Itoa(len(q.bnodes))
 			q.bnodes[t.Value] = v
 		}
 		return v
@@ -179,4 +180,59 @@ func literalText(t SRLTerm) string {
 		b.WriteString("^^<" + t.Datatype + ">")
 	}
 	return b.String()
+}
+
+// generatedVarPrefix returns a prefix for the variables the translation makes
+// up (one per body blank node, one per key-less GROUP). A user variable named
+// ?srl_bnode_0 would otherwise be the same variable as the first blank node.
+func generatedVarPrefix(rule SRLRule) string {
+	prefix := "srl_"
+	for {
+		clash := false
+		walkRuleVars(rule.Body, func(v string) {
+			if strings.HasPrefix(v, prefix) {
+				clash = true
+			}
+		})
+		if !clash {
+			return prefix
+		}
+		prefix = "_" + prefix // a VARNAME may start with an underscore
+	}
+}
+
+func walkRuleVars(elems []SRLBodyElement, visit func(string)) {
+	term := func(t SRLTerm) {
+		for _, v := range srlTermVars(t) {
+			visit(v)
+		}
+	}
+	for _, e := range elems {
+		switch e.Kind {
+		case SRLBodyTriple:
+			term(e.Triple.Subject)
+			term(e.Triple.Predicate)
+			term(e.Triple.Object)
+		case SRLBodyFilter:
+			for _, v := range exprVars(e.FilterExpr) {
+				visit(v)
+			}
+		case SRLBodyBind:
+			visit(e.BindVar)
+			for _, v := range exprVars(e.BindExpr) {
+				visit(v)
+			}
+		case SRLBodyNot:
+			walkRuleVars(e.NotBody, visit)
+		case SRLBodyGroup:
+			for _, k := range e.GroupKeys {
+				visit(k)
+			}
+			for _, a := range e.GroupAggs {
+				visit(a.Var)
+				visit(a.Arg)
+			}
+			walkRuleVars(e.GroupBody, visit)
+		}
+	}
 }
