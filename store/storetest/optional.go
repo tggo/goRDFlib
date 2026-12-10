@@ -270,6 +270,22 @@ func testSnapshot(t *testing.T, cfg Config) {
 
 // --- CardinalityStore ------------------------------------------------------
 
+// cardinalityProblem judges one Cardinality answer against the number of
+// triples Triples yields: "" when it is right or declined
+// (store.ErrCardinalityUnknown), otherwise what is wrong. Any other error is
+// wrong even when the number happens to match.
+func cardinalityProblem(got int, err error, want int) string {
+	switch {
+	case errors.Is(err, store.ErrCardinalityUnknown):
+		return ""
+	case err != nil:
+		return fmt.Sprintf("Cardinality failed: %v", err)
+	case got != want:
+		return fmt.Sprintf("Cardinality = %d, Triples yielded %d", got, want)
+	}
+	return ""
+}
+
 // testCardinality pins Cardinality to what Triples yields for every pattern
 // shape, including after removals: an index-size answer that drifts from the
 // data is worse than no answer, because the planner trusts it silently.
@@ -300,11 +316,8 @@ func testCardinality(t *testing.T, cfg Config) {
 		for _, sh := range shapes() {
 			want := count(s.Triples(t.Context(), sh.pat, nil))
 			got, err := c.Cardinality(t.Context(), sh.pat, nil)
-			if errors.Is(err, store.ErrCardinalityUnknown) {
-				continue // declining is allowed; a wrong number is not
-			}
-			if err != nil || got != want {
-				t.Errorf("%s: Cardinality = (%d, %v), Triples yielded %d", sh.name, got, err, want)
+			if p := cardinalityProblem(got, err, want); p != "" {
+				t.Errorf("%s: %s", sh.name, p)
 			}
 		}
 	}
@@ -360,12 +373,8 @@ func testCardinality(t *testing.T, cfg Config) {
 				for _, sh := range shapes() {
 					want := count(s.Triples(t.Context(), sh.pat, ctx))
 					got, err := c.Cardinality(t.Context(), sh.pat, ctx)
-					if errors.Is(err, store.ErrCardinalityUnknown) {
-						continue
-					}
-					if err != nil || got != want {
-						t.Errorf("%s, context %v, %s: Cardinality = (%d, %v), Triples yielded %d",
-							what, ctx, sh.name, got, err, want)
+					if p := cardinalityProblem(got, err, want); p != "" {
+						t.Errorf("%s, context %v, %s: %s", what, ctx, sh.name, p)
 					}
 				}
 			}
@@ -385,14 +394,14 @@ func testCardinality(t *testing.T, cfg Config) {
 			{Graph2, pattern(nil, nil, nil), 1},
 			{Graph3, pattern(nil, nil, nil), 0},
 		} {
-			if got, err := c.Cardinality(t.Context(), tc.pat, tc.ctx); !errors.Is(err, store.ErrCardinalityUnknown) && (err != nil || got != tc.want) {
-				t.Errorf("context %v: Cardinality = (%d, %v), want %d", tc.ctx, got, err, tc.want)
+			if got, err := c.Cardinality(t.Context(), tc.pat, tc.ctx); cardinalityProblem(got, err, tc.want) != "" {
+				t.Errorf("context %v: %s", tc.ctx, cardinalityProblem(got, err, tc.want))
 			}
 		}
 
 		s.Remove(t.Context(), pattern(nil, pred(Knows), nil), Graph1)
 		checkIn(t, "after Remove in graph1")
-		if got, err := c.Cardinality(t.Context(), pattern(nil, pred(Knows), nil), nil); !errors.Is(err, store.ErrCardinalityUnknown) && (err != nil || got != 3) {
+		if got, err := c.Cardinality(t.Context(), pattern(nil, pred(Knows), nil), nil); cardinalityProblem(got, err, 3) != "" {
 			t.Errorf("Remove in graph1 changed the default graph's count to %d, want 3", got)
 		}
 		s.Set(t.Context(), triple(Alice, Knows, Dave), Graph2)
