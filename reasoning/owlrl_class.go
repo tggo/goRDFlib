@@ -13,6 +13,8 @@ func (e *owlrlEngine) applyClassRules(allTriples []ruleTriple, emit emitFunc) {
 
 	// Build type index: subject key → set of type keys
 	typeIndex := make(map[string]map[string]struct{})
+	// typedSubj: subject key → the subject term, for subjects with a type.
+	typedSubj := make(map[string]term.Subject)
 	// Build property index: (subject key, property key) → objects
 	type spKey struct{ subj, prop string }
 	propObjs := make(map[spKey][]term.Term)
@@ -28,6 +30,7 @@ func (e *owlrlEngine) applyClassRules(allTriples []ruleTriple, emit emitFunc) {
 				typeIndex[sk] = make(map[string]struct{})
 			}
 			typeIndex[sk][term.TermKey(t.o)] = struct{}{}
+			typedSubj[sk] = t.s
 		}
 		propObjs[spKey{sk, pk}] = append(propObjs[spKey{sk, pk}], t.o)
 		propSubjs[poKey{pk, term.TermKey(t.o)}] = append(propSubjs[poKey{pk, term.TermKey(t.o)}], t.s)
@@ -125,17 +128,7 @@ func (e *owlrlEngine) applyClassRules(allTriples []ruleTriple, emit emitFunc) {
 			if _, ok := types[rk]; !ok {
 				continue
 			}
-			objs := propObjs[spKey{sk, pk}]
-			if len(objs) >= 2 {
-				for i := 1; i < len(objs); i++ {
-					s0, ok0 := objs[0].(term.Subject)
-					si, oki := objs[i].(term.Subject)
-					if ok0 && oki {
-						emit(s0, sameAs, objs[i])
-						emit(si, sameAs, objs[0])
-					}
-				}
-			}
+			sameAsAmongSubjects(propObjs[spKey{sk, pk}], emit, sameAs)
 		}
 	}
 
@@ -168,118 +161,77 @@ func (e *owlrlEngine) applyClassRules(allTriples []ruleTriple, emit emitFunc) {
 					}
 				}
 			}
-			if len(qualified) >= 2 {
-				for i := 1; i < len(qualified); i++ {
-					s0, ok0 := qualified[0].(term.Subject)
-					si, oki := qualified[i].(term.Subject)
-					if ok0 && oki {
-						emit(s0, sameAs, qualified[i])
-						emit(si, sameAs, qualified[0])
-					}
-				}
-			}
+			sameAsAmongSubjects(qualified, emit, sameAs)
 		}
 	}
 
 	// --- cls-int1: C intersectionOf (C1 ... Cn), y rdf:type C1, ..., y rdf:type Cn → y rdf:type C ---
-	for ck, members := range e.intersectionOf {
-		// Find all individuals that are typed as ALL member classes
-		// Start with instances of first member, intersect with rest
-		if len(members) == 0 {
-			continue
-		}
-		// Collect candidates: all subjects with at least one member type
-		candidates := make(map[string]term.Subject)
+	// Every owl:intersectionOf axiom is its own rule instance.
+	for _, ax := range e.intersectionOf {
 		for sk, types := range typeIndex {
-			mk0 := term.TermKey(members[0])
-			if _, ok := types[mk0]; ok {
-				// Find the subject term
-				for _, t := range allTriples {
-					if term.TermKey(t.s) == sk && term.TermKey(t.p) == term.TermKey(rdfType) {
-						candidates[sk] = t.s
-						break
-					}
-				}
-			}
-		}
-		// Filter to those that have ALL member types
-		for sk, subj := range candidates {
-			types := typeIndex[sk]
 			allHave := true
-			for _, m := range members {
+			for _, m := range ax.members {
 				if _, ok := types[term.TermKey(m)]; !ok {
 					allHave = false
 					break
 				}
 			}
 			if allHave {
-				// Find the class term for ck
-				for _, t := range allTriples {
-					intOf := namespace.OWL.IntersectionOf
-					if term.TermKey(t.p) == term.TermKey(intOf) && term.TermKey(t.s) == ck {
-						emit(subj, rdfType, t.s)
-						break
-					}
-				}
+				emit(typedSubj[sk], rdfType, ax.class)
 			}
 		}
 	}
 
 	// --- cls-int2: C intersectionOf (C1 ... Cn), y rdf:type C → y rdf:type C1, ..., y rdf:type Cn ---
-	for ck, members := range e.intersectionOf {
+	for _, ax := range e.intersectionOf {
 		for sk, types := range typeIndex {
-			if _, ok := types[ck]; !ok {
+			if _, ok := types[ax.key]; !ok {
 				continue
 			}
-			for _, t := range allTriples {
-				if term.TermKey(t.s) == sk && term.TermKey(t.p) == term.TermKey(rdfType) {
-					for _, m := range members {
-						emit(t.s, rdfType, m)
-					}
-					break
-				}
+			for _, m := range ax.members {
+				emit(typedSubj[sk], rdfType, m)
 			}
 		}
 	}
 
 	// --- cls-uni: C unionOf (C1 ... Cn), y rdf:type Ci → y rdf:type C ---
-	for ck, members := range e.unionOf {
+	for _, ax := range e.unionOf {
 		for sk, types := range typeIndex {
-			for _, m := range members {
+			for _, m := range ax.members {
 				if _, ok := types[term.TermKey(m)]; ok {
-					// Find subject term
-					for _, t := range allTriples {
-						if term.TermKey(t.s) == sk && term.TermKey(t.p) == term.TermKey(rdfType) {
-							// Find the union class term
-							uOf := namespace.OWL.UnionOf
-							for _, ut := range allTriples {
-								if term.TermKey(ut.p) == term.TermKey(uOf) && term.TermKey(ut.s) == ck {
-									emit(t.s, rdfType, ut.s)
-									break
-								}
-							}
-							break
-						}
-					}
-					break // only need one matching member
+					emit(typedSubj[sk], rdfType, ax.class)
+					break // one matching member is enough
 				}
 			}
 		}
 	}
 
 	// --- cls-oo: C oneOf (a1 ... an) → a1 rdf:type C, ..., an rdf:type C ---
-	for ck, members := range e.oneOfMembers {
-		// Find the class term
-		oof := namespace.OWL.OneOf
-		for _, t := range allTriples {
-			if term.TermKey(t.p) == term.TermKey(oof) && term.TermKey(t.s) == ck {
-				for _, m := range members {
-					if mSubj, ok := m.(term.Subject); ok {
-						emit(mSubj, rdfType, t.s)
-					}
-				}
-				break
+	for _, ax := range e.oneOfMembers {
+		for _, m := range ax.members {
+			if mSubj, ok := m.(term.Subject); ok {
+				emit(mSubj, rdfType, ax.class)
 			}
 		}
+	}
+}
+
+// sameAsAmongSubjects emits owl:sameAs between every term of objs that can be
+// a subject, anchored on the first of them. A literal cannot take part in a
+// triple's subject position, so it must not be the anchor: whether the rule
+// fired used to depend on which object the store happened to yield first.
+func sameAsAmongSubjects(objs []term.Term, emit emitFunc, sameAs term.URIRef) {
+	var anchor term.Subject
+	for _, o := range objs {
+		s, ok := o.(term.Subject)
+		if !ok {
+			continue
+		}
+		if anchor == nil {
+			anchor = s
+			continue
+		}
+		emit(anchor, sameAs, s)
+		emit(s, sameAs, anchor)
 	}
 }

@@ -135,17 +135,7 @@ func (e *owlrlEngine) applyFunctionalRules(allTriples []ruleTriple, emit emitFun
 		groups[k] = append(groups[k], t.o)
 	}
 	for _, objs := range groups {
-		if len(objs) < 2 {
-			continue
-		}
-		for i := 1; i < len(objs); i++ {
-			if s0, ok := objs[0].(term.Subject); ok {
-				if si, ok := objs[i].(term.Subject); ok {
-					emit(s0, sameAs, objs[i])
-					emit(si, sameAs, objs[0])
-				}
-			}
-		}
+		sameAsAmongSubjects(objs, emit, sameAs)
 	}
 }
 
@@ -182,9 +172,12 @@ func (e *owlrlEngine) applyPropertyChainRules(allTriples []ruleTriple, emit emit
 	}
 	// Build property → triples index
 	byPred := make(map[string][]ruleTriple)
+	bySP := make(map[spIndexKey][]term.Term)
 	for _, t := range allTriples {
 		pk := term.TermKey(t.p)
 		byPred[pk] = append(byPred[pk], t)
+		k := spIndexKey{term.TermKey(t.s), pk}
+		bySP[k] = append(bySP[k], t.o)
 	}
 
 	for pk, chains := range e.propChainAxiom {
@@ -193,7 +186,7 @@ func (e *owlrlEngine) applyPropertyChainRules(allTriples []ruleTriple, emit emit
 			continue
 		}
 		for _, chain := range chains {
-			e.evalChain(chain, 0, byPred, nil, prop, emit)
+			e.evalChain(chain, byPred, bySP, prop, emit)
 		}
 	}
 }
@@ -216,55 +209,52 @@ func (e *owlrlEngine) termForKey(key string) (term.URIRef, bool) {
 	return result, found
 }
 
-// evalChain recursively evaluates a property chain starting from step idx.
-// subjects is the set of current starting nodes (nil = use all subjects of chain[0]).
-func (e *owlrlEngine) evalChain(chain []term.URIRef, idx int, byPred map[string][]ruleTriple, subjects []term.Subject, resultProp term.URIRef, emit emitFunc) {
-	if idx >= len(chain) {
+// evalChain evaluates one property chain: for every first-step triple
+// (x p1 y1) it walks the remaining properties one step at a time over the
+// *set* of nodes reached so far, so a node reachable along many routes is
+// expanded once per step. (Following each route separately is exponential in
+// the chain length on a ladder-shaped graph.) Each step ticks the stopper.
+func (e *owlrlEngine) evalChain(chain []term.URIRef, byPred map[string][]ruleTriple, bySP map[spIndexKey][]term.Term, resultProp term.URIRef, emit emitFunc) {
+	if len(chain) == 0 {
 		return
 	}
-	pk := term.TermKey(chain[idx])
-	triples := byPred[pk]
-
-	if idx == 0 {
-		// First step: collect all (subject, object) pairs
-		for _, t := range triples {
-			if idx == len(chain)-1 {
-				// Single-step chain (shouldn't happen, chains have >= 2 elements)
-				emit(t.s, resultProp, t.o)
-			} else {
-				if oSubj, ok := t.o.(term.Subject); ok {
-					e.evalChainStep(chain, idx+1, byPred, t.s, oSubj, resultProp, emit)
-				}
-			}
+	for _, first := range byPred[term.TermKey(chain[0])] {
+		if e.stop.halted() {
+			return
 		}
-	} else {
-		// Shouldn't be called directly at idx > 0 from here
-		return
-	}
-}
-
-func (e *owlrlEngine) evalChainStep(chain []term.URIRef, idx int, byPred map[string][]ruleTriple, startSubj term.Subject, curNode term.Subject, resultProp term.URIRef, emit emitFunc) {
-	if idx >= len(chain) {
-		return
-	}
-	pk := term.TermKey(chain[idx])
-	triples := byPred[pk]
-
-	curKey := term.TermKey(curNode)
-	for _, t := range triples {
-		if term.TermKey(t.s) != curKey {
+		if len(chain) == 1 {
+			emit(first.s, resultProp, first.o)
 			continue
 		}
-		if idx == len(chain)-1 {
-			// Last step: emit startSubj resultProp t.o
-			emit(startSubj, resultProp, t.o)
-		} else {
-			if oSubj, ok := t.o.(term.Subject); ok {
-				e.evalChainStep(chain, idx+1, byPred, startSubj, oSubj, resultProp, emit)
+		frontier := map[string]term.Term{term.TermKey(first.o): first.o}
+		for idx := 1; idx < len(chain) && len(frontier) > 0; idx++ {
+			pk := term.TermKey(chain[idx])
+			last := idx == len(chain)-1
+			next := make(map[string]term.Term)
+			for nk, node := range frontier {
+				// A literal cannot be the subject of the next step.
+				if _, isSubj := node.(term.Subject); !isSubj {
+					continue
+				}
+				for _, o := range bySP[spIndexKey{nk, pk}] {
+					if e.stop.tick() {
+						return
+					}
+					next[term.TermKey(o)] = o
+				}
 			}
+			if last {
+				for _, o := range next {
+					emit(first.s, resultProp, o)
+				}
+			}
+			frontier = next
 		}
 	}
 }
+
+// spIndexKey keys the (subject, property) → objects index of a rule pass.
+type spIndexKey struct{ subj, prop string }
 
 // applyHasKeyRules implements prp-key:
 // C owl:hasKey (p1 ... pN), x rdf:type C, y rdf:type C,
@@ -295,32 +285,35 @@ func (e *owlrlEngine) applyHasKeyRules(allTriples []ruleTriple, emit emitFunc, s
 		propVals[k] = append(propVals[k], t.o)
 	}
 
-	for ck, keyProps := range e.hasKeyIndex {
+	// A class may have several owl:hasKey axioms; each is a rule instance.
+	for ck, axioms := range e.hasKeyIndex {
 		instances := typeIndex[ck]
 		if len(instances) < 2 {
 			continue
 		}
-		// For each pair of instances, check if they agree on all key properties
-		for i := 0; i < len(instances); i++ {
-			for j := i + 1; j < len(instances); j++ {
-				ik := term.TermKey(instances[i])
-				jk := term.TermKey(instances[j])
-				if ik == jk {
-					continue
-				}
-				allMatch := true
-				for _, kp := range keyProps {
-					kpk := term.TermKey(kp)
-					iVals := propVals[spKey{ik, kpk}]
-					jVals := propVals[spKey{jk, kpk}]
-					if !hasCommonValue(iVals, jVals) {
-						allMatch = false
-						break
+		for _, keyProps := range axioms {
+			// For each pair of instances, check if they agree on all key properties
+			for i := 0; i < len(instances); i++ {
+				for j := i + 1; j < len(instances); j++ {
+					ik := term.TermKey(instances[i])
+					jk := term.TermKey(instances[j])
+					if ik == jk {
+						continue
 					}
-				}
-				if allMatch {
-					emit(instances[i], sameAs, instances[j])
-					emit(instances[j], sameAs, instances[i])
+					allMatch := true
+					for _, kp := range keyProps {
+						kpk := term.TermKey(kp)
+						iVals := propVals[spKey{ik, kpk}]
+						jVals := propVals[spKey{jk, kpk}]
+						if !hasCommonValue(iVals, jVals) {
+							allMatch = false
+							break
+						}
+					}
+					if allMatch {
+						emit(instances[i], sameAs, instances[j])
+						emit(instances[j], sameAs, instances[i])
+					}
 				}
 			}
 		}

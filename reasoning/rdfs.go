@@ -181,7 +181,7 @@ func transitiveClose[T term.Term](m map[string][]T) map[string][]T {
 	return result
 }
 
-// applyRules applies rdfs2, rdfs3, rdfs7, rdfs9 and returns new triples to add.
+// applyRules applies rdfs2, rdfs3, rdfs5, rdfs7, rdfs9, rdfs11 and returns new triples to add.
 func (e *rdfsEngine) applyRules() []term.Triple {
 	var newTriples []term.Triple
 	rdfType := namespace.RDF.Type
@@ -230,6 +230,20 @@ func (e *rdfsEngine) applyRules() []term.Triple {
 		if t.Predicate == namespace.RDF.Reifies {
 			if oSubj, ok := t.Object.(term.Subject); ok {
 				emit(oSubj, rdfType, namespace.RDFS.Proposition)
+			}
+		}
+
+		// rdfs11: C1 subClassOf C2, C2 subClassOf C3 → C1 subClassOf C3
+		// rdfs5: the same for rdfs:subPropertyOf. The closure indexes are
+		// already transitive, so every super is emitted directly.
+		if pk == term.TermKey(namespace.RDFS.SubClassOf) {
+			for _, c := range e.subClassOf[term.TermKey(t.Subject)] {
+				emit(t.Subject, namespace.RDFS.SubClassOf, c)
+			}
+		}
+		if pk == term.TermKey(namespace.RDFS.SubPropertyOf) {
+			for _, q := range e.subPropOf[term.TermKey(t.Subject)] {
+				emit(t.Subject, namespace.RDFS.SubPropertyOf, q)
 			}
 		}
 

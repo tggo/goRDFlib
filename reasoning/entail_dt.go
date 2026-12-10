@@ -261,6 +261,7 @@ func wellFormedXMLContent(s string) bool {
 	dec := xml.NewDecoder(strings.NewReader("<r>" + s + "</r>"))
 	dec.Strict = true
 	depth := 0
+	closed := false
 	for {
 		tok, err := dec.Token()
 		if err == io.EOF {
@@ -269,11 +270,18 @@ func wellFormedXMLContent(s string) bool {
 		if err != nil {
 			return false
 		}
+		// The wrapper <r> is the first token and closes last. Closing it
+		// earlier means s itself contained "</r>" and opened a second root
+		// ("</r><r>" is not XML content).
+		if closed {
+			return false
+		}
 		switch tok.(type) {
 		case xml.StartElement:
 			depth++
 		case xml.EndElement:
 			depth--
+			closed = depth == 0
 		}
 	}
 }

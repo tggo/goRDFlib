@@ -59,6 +59,13 @@ type owlRestriction struct {
 	complementOf   term.Term // owl:complementOf
 }
 
+// classList is one list-valued class axiom: class P (m1 ... mn).
+type classList struct {
+	class   term.Subject
+	key     string // term.TermKey(class)
+	members []term.Term
+}
+
 // negPropAssertion holds a parsed owl:NegativePropertyAssertion.
 type negPropAssertion struct {
 	source   term.Subject
@@ -88,19 +95,23 @@ type owlrlEngine struct {
 	propDisjointWith map[string][]term.URIRef   // property key → disjoint properties
 	allDisjointProps [][]term.URIRef            // groups of mutually disjoint properties
 	propChainAxiom   map[string][][]term.URIRef // property key → chains of properties
-	hasKeyIndex      map[string][]term.URIRef   // class key → key properties
+	hasKeyIndex      map[string][][]term.URIRef // class key → one key-property list per owl:hasKey axiom
 
 	// Phase 3: Class restriction indexes
-	restrictions   []*owlRestriction            // all parsed restrictions
-	restrByProp    map[string][]*owlRestriction // property key → restrictions
-	intersectionOf map[string][]term.Term       // class key → intersection member classes
-	unionOf        map[string][]term.Term       // class key → union member classes
-	complementOf   map[string]term.Term         // class key → complement class
-	oneOfMembers   map[string][]term.Term       // class key → enumerated members
+	restrictions []*owlRestriction            // all parsed restrictions
+	restrByProp  map[string][]*owlRestriction // property key → restrictions
+	// A class may carry several of each axiom (two owl:intersectionOf
+	// triples are two axioms, not one overwriting the other), so these hold
+	// one entry per axiom. The class term travels with the entry.
+	intersectionOf []classList            // owl:intersectionOf axioms
+	unionOf        []classList            // owl:unionOf axioms
+	complementOf   map[string][]term.Term // class key → complement classes
+	oneOfMembers   []classList            // owl:oneOf axioms
 
 	// Phase 4: Class axiom indexes
-	disjointWith     map[string][]term.URIRef // class key → disjoint classes
-	allDisjointClass [][]term.URIRef          // groups of mutually disjoint classes
+	// Classes may be anonymous (a blank node), so these hold term.Subject.
+	disjointWith     map[string][]term.Subject // class key → disjoint classes
+	allDisjointClass [][]term.Subject          // groups of mutually disjoint classes
 
 	// Phase 5: Consistency indexes
 	differentFrom  map[string][]term.Term // term key → differentFrom terms
@@ -229,18 +240,18 @@ func (e *owlrlEngine) buildSchemaIndexes() {
 	e.propDisjointWith = make(map[string][]term.URIRef)
 	e.allDisjointProps = nil
 	e.propChainAxiom = make(map[string][][]term.URIRef)
-	e.hasKeyIndex = make(map[string][]term.URIRef)
+	e.hasKeyIndex = make(map[string][][]term.URIRef)
 
 	// Phase 3
 	e.restrictions = nil
 	e.restrByProp = make(map[string][]*owlRestriction)
-	e.intersectionOf = make(map[string][]term.Term)
-	e.unionOf = make(map[string][]term.Term)
-	e.complementOf = make(map[string]term.Term)
-	e.oneOfMembers = make(map[string][]term.Term)
+	e.intersectionOf = nil
+	e.unionOf = nil
+	e.complementOf = make(map[string][]term.Term)
+	e.oneOfMembers = nil
 
 	// Phase 4
-	e.disjointWith = make(map[string][]term.URIRef)
+	e.disjointWith = make(map[string][]term.Subject)
 	e.allDisjointClass = nil
 
 	// Phase 5
@@ -302,7 +313,7 @@ func (e *owlrlEngine) buildSchemaIndexes() {
 	e.buildAllDisjoint(allDisjPropNodes, &e.allDisjointProps, namespace.OWL.Members)
 
 	// === AllDisjointClasses ===
-	e.buildAllDisjoint(allDisjClassNodes, &e.allDisjointClass, namespace.OWL.Members)
+	e.buildAllDisjointClasses(allDisjClassNodes, &e.allDisjointClass, namespace.OWL.Members)
 
 	// === NegativePropertyAssertions ===
 	e.buildNegPropAssertions(negPANodes)
@@ -323,13 +334,13 @@ func (e *owlrlEngine) buildSchemaIndexes() {
 	// === owl:disjointWith ===
 	disjWith := namespace.OWL.DisjointWith
 	e.stop.triples(e.g, nil, &disjWith, nil, func(t term.Triple) bool {
-		if c2, ok := t.Object.(term.URIRef); ok {
-			if c1, ok := t.Subject.(term.URIRef); ok {
-				c1k := term.TermKey(c1)
-				c2k := term.TermKey(c2)
-				e.disjointWith[c1k] = appendUnique(e.disjointWith[c1k], c2)
-				e.disjointWith[c2k] = appendUnique(e.disjointWith[c2k], c1)
-			}
+		// Either side may be an anonymous class expression (blank node).
+		if c2, ok := t.Object.(term.Subject); ok {
+			c1 := t.Subject
+			c1k := term.TermKey(c1)
+			c2k := term.TermKey(c2)
+			e.disjointWith[c1k] = appendUnique(e.disjointWith[c1k], c2)
+			e.disjointWith[c2k] = appendUnique(e.disjointWith[c2k], c1)
 		}
 		return true
 	})
@@ -421,7 +432,7 @@ func (e *owlrlEngine) scanPropertyTriples() {
 		}
 		if len(keys) > 0 {
 			ck := term.TermKey(t.Subject)
-			e.hasKeyIndex[ck] = keys
+			e.hasKeyIndex[ck] = append(e.hasKeyIndex[ck], keys)
 		}
 		return true
 	})
@@ -499,8 +510,7 @@ func (e *owlrlEngine) buildListBasedIndexes() {
 	e.stop.triples(e.g, nil, &intOf, nil, func(t term.Triple) bool {
 		items := collectList(e.stop, e.g, t.Object)
 		if len(items) > 0 {
-			ck := term.TermKey(t.Subject)
-			e.intersectionOf[ck] = items
+			e.intersectionOf = append(e.intersectionOf, classList{t.Subject, term.TermKey(t.Subject), items})
 		}
 		return true
 	})
@@ -509,8 +519,7 @@ func (e *owlrlEngine) buildListBasedIndexes() {
 	e.stop.triples(e.g, nil, &unOf, nil, func(t term.Triple) bool {
 		items := collectList(e.stop, e.g, t.Object)
 		if len(items) > 0 {
-			ck := term.TermKey(t.Subject)
-			e.unionOf[ck] = items
+			e.unionOf = append(e.unionOf, classList{t.Subject, term.TermKey(t.Subject), items})
 		}
 		return true
 	})
@@ -518,7 +527,7 @@ func (e *owlrlEngine) buildListBasedIndexes() {
 	compOf := namespace.OWL.ComplementOf
 	e.stop.triples(e.g, nil, &compOf, nil, func(t term.Triple) bool {
 		ck := term.TermKey(t.Subject)
-		e.complementOf[ck] = t.Object
+		e.complementOf[ck] = append(e.complementOf[ck], t.Object)
 		return true
 	})
 
@@ -526,11 +535,30 @@ func (e *owlrlEngine) buildListBasedIndexes() {
 	e.stop.triples(e.g, nil, &oof, nil, func(t term.Triple) bool {
 		items := collectList(e.stop, e.g, t.Object)
 		if len(items) > 0 {
-			ck := term.TermKey(t.Subject)
-			e.oneOfMembers[ck] = items
+			e.oneOfMembers = append(e.oneOfMembers, classList{t.Subject, term.TermKey(t.Subject), items})
 		}
 		return true
 	})
+}
+
+// buildAllDisjoint reads owl:members lists of owl:AllDisjointProperties /
+// owl:AllDisjointClasses nodes. The members of a class group may be blank
+// nodes; a property group keeps only named members (a property must be named).
+func (e *owlrlEngine) buildAllDisjointClasses(nodes []term.Subject, target *[][]term.Subject, membersPred term.URIRef) {
+	for _, node := range nodes {
+		e.stop.triples(e.g, node, &membersPred, nil, func(t term.Triple) bool {
+			var group []term.Subject
+			for _, item := range collectList(e.stop, e.g, t.Object) {
+				if c, ok := item.(term.Subject); ok {
+					group = append(group, c)
+				}
+			}
+			if len(group) >= 2 {
+				*target = append(*target, group)
+			}
+			return false
+		})
+	}
 }
 
 func (e *owlrlEngine) buildAllDisjoint(nodes []term.Subject, target *[][]term.URIRef, membersPred term.URIRef) {

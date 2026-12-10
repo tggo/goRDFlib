@@ -22,5 +22,8 @@ func (d *dedupSet) addNew(s term.Subject, p term.URIRef, o term.Term) bool {
 }
 
 func tripleKey(s term.Subject, p term.URIRef, o term.Term) string {
-	return term.TermKey(s) + "|" + term.TermKey(p) + "|" + term.TermKey(o)
+	// NUL separates the parts: a blank node label may contain "|" (any
+	// printable character), so a printable separator lets two different
+	// triples share a key. The same rule as provenance's key.
+	return term.TermKey(s) + "\x00" + term.TermKey(p) + "\x00" + term.TermKey(o)
 }

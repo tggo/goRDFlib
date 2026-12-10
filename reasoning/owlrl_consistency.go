@@ -64,8 +64,9 @@ func (e *owlrlEngine) checkConsistency() {
 		}
 		if oSubj, ok := t.Object.(term.Subject); ok {
 			if e.stop.contains(e.g, oSubj, t.Predicate, t.Subject) {
-				// Only report once (for the pair where s < o lexicographically)
-				if term.TermKey(t.Subject) < term.TermKey(t.Object) {
+				// Report once per pair (s < o); x p x is its own reverse and
+				// has no other twin to be reported from.
+				if term.TermKey(t.Subject) <= term.TermKey(t.Object) {
 					e.inconsistencies = append(e.inconsistencies, Inconsistency{
 						Rule:    "prp-asyp",
 						Message: fmt.Sprintf("%s %s %s and reverse violates asymmetry", t.Subject.N3(), t.Predicate.N3(), t.Object.N3()),
@@ -85,8 +86,9 @@ func (e *owlrlEngine) checkConsistency() {
 		}
 		for _, p2 := range disjoints {
 			if e.stop.contains(e.g, t.Subject, p2, t.Object) {
-				// Only report once (for the pair where p1 < p2 lexicographically)
-				if pk < term.TermKey(p2) {
+				// Report once per pair (p1 < p2); a property disjoint with
+				// itself (p1 == p2) has no twin.
+				if pk <= term.TermKey(p2) {
 					e.inconsistencies = append(e.inconsistencies, Inconsistency{
 						Rule:    "prp-pdw",
 						Message: fmt.Sprintf("%s has disjoint properties %s and %s with same value %s", t.Subject.N3(), t.Predicate.N3(), p2.N3(), t.Object.N3()),
@@ -135,7 +137,7 @@ func (e *owlrlEngine) checkConsistency() {
 			for _, c2 := range disjoints {
 				c2k := term.TermKey(c2)
 				if _, ok := types[c2k]; ok {
-					if ck < c2k { // report once per pair
+					if ck <= c2k { // once per pair; C disjointWith C has no twin
 						e.inconsistencies = append(e.inconsistencies, Inconsistency{
 							Rule:    "cax-dw",
 							Message: fmt.Sprintf("individual %s is member of disjoint classes %s and %s", sk, ck, c2k),
@@ -149,7 +151,7 @@ func (e *owlrlEngine) checkConsistency() {
 	// --- cax-adc: AllDisjointClasses members (C1...CN), x rdf:type Ci, x rdf:type Cj → inconsistency ---
 	for _, group := range e.allDisjointClass {
 		for sk, types := range typeIndex {
-			var memberOf []term.URIRef
+			var memberOf []term.Subject
 			for _, c := range group {
 				if _, ok := types[term.TermKey(c)]; ok {
 					memberOf = append(memberOf, c)
@@ -165,36 +167,52 @@ func (e *owlrlEngine) checkConsistency() {
 	}
 
 	// --- eq-diff1: x owl:sameAs y, x owl:differentFrom y → inconsistency ---
+	// A literal object is indexed only under its subject (it cannot be a
+	// subject itself), so ordering the pair by key cannot dedupe: the pair is
+	// reported once through a set instead.
+	reportedDiff := make(map[[2]string]struct{})
 	for sk, diffs := range e.differentFrom {
 		for _, d := range diffs {
 			dk := term.TermKey(d)
-			// Check if they're in the same sameAs equivalence class
-			if e.uf.size() > 0 {
+			// x differentFrom x contradicts itself; otherwise the two must
+			// be in one sameAs equivalence class.
+			same := sk == dk
+			if !same && e.uf.size() > 0 {
 				rootS := e.uf.findKey(sk)
 				rootD := e.uf.findKey(dk)
-				if rootS == rootD && rootS != "" {
-					if sk < dk {
-						e.inconsistencies = append(e.inconsistencies, Inconsistency{
-							Rule:    "eq-diff1",
-							Message: fmt.Sprintf("%s is both owl:sameAs and owl:differentFrom %s", sk, dk),
-						})
-					}
-				}
+				same = rootS == rootD && rootS != ""
 			}
+			if !same {
+				continue
+			}
+			pair := [2]string{sk, dk}
+			if dk < sk {
+				pair = [2]string{dk, sk}
+			}
+			if _, done := reportedDiff[pair]; done {
+				continue
+			}
+			reportedDiff[pair] = struct{}{}
+			e.inconsistencies = append(e.inconsistencies, Inconsistency{
+				Rule:    "eq-diff1",
+				Message: fmt.Sprintf("%s is both owl:sameAs and owl:differentFrom %s", sk, dk),
+			})
 		}
 	}
 
 	// --- cls-com: C1 owl:complementOf C2, x rdf:type C1, x rdf:type C2 → inconsistency ---
-	for c1k, c2 := range e.complementOf {
-		c2k := term.TermKey(c2)
-		for sk, types := range typeIndex {
-			_, hasC1 := types[c1k]
-			_, hasC2 := types[c2k]
-			if hasC1 && hasC2 {
-				e.inconsistencies = append(e.inconsistencies, Inconsistency{
-					Rule:    "cls-com",
-					Message: fmt.Sprintf("individual %s is member of complementary classes %s and %s", sk, c1k, c2k),
-				})
+	for c1k, c2s := range e.complementOf {
+		for _, c2 := range c2s {
+			c2k := term.TermKey(c2)
+			for sk, types := range typeIndex {
+				_, hasC1 := types[c1k]
+				_, hasC2 := types[c2k]
+				if hasC1 && hasC2 {
+					e.inconsistencies = append(e.inconsistencies, Inconsistency{
+						Rule:    "cls-com",
+						Message: fmt.Sprintf("individual %s is member of complementary classes %s and %s", sk, c1k, c2k),
+					})
+				}
 			}
 		}
 	}

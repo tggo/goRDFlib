@@ -56,6 +56,17 @@ func (e *owlrlEngine) applyEqualityRules(allTriples []ruleTriple, emit emitFunc)
 				}
 				emit(t.s, t.p, oe)
 			}
+			// eq-rep-p: ?p sameAs ?p2, ?s ?p ?o → ?s ?p2 ?o. A predicate
+			// must be an IRI, so a blank-node or literal member is skipped.
+			pk := term.TermKey(t.p)
+			for _, pe := range memberOf[pk] {
+				if term.TermKey(pe) == pk {
+					continue
+				}
+				if p2, ok := pe.(term.URIRef); ok {
+					emit(t.s, p2, t.o)
+				}
+			}
 			// Both substituted
 			for _, se := range sEquivs {
 				if term.TermKey(se) == sk {
