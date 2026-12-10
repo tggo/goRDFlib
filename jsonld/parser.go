@@ -311,7 +311,10 @@ func commit(out sink, stmts []statement, cfg *config, src []byte) error {
 	// The line numbers of the intermediate RDF are meaningless to the
 	// caller — they belong to a document nobody wrote. What is reported is
 	// the line of the source node object that declared the subject.
-	lines := buildSubjectLines(src, cfg.base, cfg.documentLoader, cfg.expandContext)
+	lines, err := guardedSubjectLines(src, cfg)
+	if err != nil {
+		return err
+	}
 	for _, st := range stmts {
 		if err := out(st); err != nil {
 			return err

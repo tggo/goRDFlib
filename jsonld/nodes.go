@@ -207,11 +207,16 @@ func (p *NodeParser) Flush(ctx context.Context) error {
 	p.resetBatch()
 
 	ds := ld.NewRDFDataset()
-	for name, g := range batch {
-		if ld.IsRelativeIri(name) {
-			continue
+	if err := guard("conversion of a node batch to RDF", func() error {
+		for name, g := range batch {
+			if ld.IsRelativeIri(name) {
+				continue
+			}
+			ds.GraphToRDF(name, g.(map[string]any), p.issuer, p.opts.ProduceGeneralizedRdf)
 		}
-		ds.GraphToRDF(name, g.(map[string]any), p.issuer, p.opts.ProduceGeneralizedRdf)
+		return nil
+	}); err != nil {
+		return err
 	}
 	cfg := p.cfg
 	cfg.provenance = nil // reported below, from lineOf

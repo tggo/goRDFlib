@@ -3,10 +3,10 @@ package term
 import (
 	"encoding/hex"
 	"fmt"
-	"net/url"
 	"strings"
 
 	"github.com/google/uuid"
+	"github.com/tggo/goRDFlib/internal/iri"
 )
 
 // NamespaceManager provides prefix lookup for compact term representations.
@@ -161,15 +161,14 @@ func NewURIRef(value string) (URIRef, error) {
 // Ported from: rdflib.term.URIRef.__new__ with base parameter
 func NewURIRefWithBase(value, base string) (URIRef, error) {
 	if base != "" {
-		b, err := url.Parse(base)
-		if err != nil {
-			return URIRef{}, fmt.Errorf("%w: invalid base %q: %v", ErrInvalidIRI, base, err)
+		// RFC 3986 §5.1: a base has a scheme. internal/iri.Resolve returns the
+		// reference unchanged for one that has none, which would hide the error.
+		if !iri.IsAbsolute(base) {
+			return URIRef{}, fmt.Errorf("%w: invalid base %q: no scheme", ErrInvalidIRI, base)
 		}
-		ref, err := url.Parse(value)
-		if err != nil {
-			return URIRef{}, fmt.Errorf("%w: %q: %v", ErrInvalidIRI, value, err)
-		}
-		value = b.ResolveReference(ref).String()
+		// Never net/url here: it percent-encodes non-ASCII, drops an empty
+		// fragment and mangles opaque bases such as urn:x:a.
+		value = iri.Resolve(base, value)
 	}
 	return NewURIRef(value)
 }

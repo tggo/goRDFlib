@@ -1,6 +1,9 @@
 package term
 
 import (
+	"errors"
+	"math"
+	"math/big"
 	"sort"
 	"strconv"
 	"strings"
@@ -43,41 +46,94 @@ func CompareTerm(a, b Term) int {
 	return strings.Compare(a.N3(), b.N3())
 }
 
-// compareLiterals performs type-aware comparison of two literals.
-// Numeric types are compared by value; everything else by N3 representation.
+// compareLiterals orders literals. Literals of a numeric datatype come first,
+// grouped by datatype and ordered by value; every other literal follows,
+// ordered by N3. Comparing by value only when both sides share a numeric
+// datatype and falling back to N3 otherwise made the relation cyclic
+// (1e400 < 2e0 < 10e0 < 1e400): a numeric literal has to sit in one place
+// relative to every other literal, whatever the other one is.
+//
+// Inside a datatype: an unparseable lexical form sorts after every parseable
+// one, NaN sorts before -INF, equal values (1.0 and 1.00) are ordered by N3,
+// so two distinct terms never compare equal.
 func compareLiterals(a, b Literal) int {
-	// Try numeric comparison if both have the same numeric datatype.
-	if a.datatype == b.datatype {
-		switch a.datatype {
-		case XSDInteger, XSDInt, XSDLong:
-			ai, aErr := strconv.ParseInt(a.lexical, 10, 64)
-			bi, bErr := strconv.ParseInt(b.lexical, 10, 64)
-			if aErr == nil && bErr == nil {
-				switch {
-				case ai < bi:
-					return -1
-				case ai > bi:
-					return 1
-				default:
-					return 0
-				}
-			}
-		case XSDFloat, XSDDouble, XSDDecimal:
-			af, aErr := strconv.ParseFloat(a.lexical, 64)
-			bf, bErr := strconv.ParseFloat(b.lexical, 64)
-			if aErr == nil && bErr == nil {
-				switch {
-				case af < bf:
-					return -1
-				case af > bf:
-					return 1
-				default:
-					return 0
-				}
-			}
+	na, nb := isNumericDatatype(a.datatype), isNumericDatatype(b.datatype)
+	switch {
+	case na && !nb:
+		return -1
+	case !na && nb:
+		return 1
+	case na && nb:
+		if c := strings.Compare(a.datatype.Value(), b.datatype.Value()); c != 0 {
+			return c
+		}
+		if c := compareNumericLexical(a, b); c != 0 {
+			return c
 		}
 	}
 	return strings.Compare(a.N3(), b.N3())
+}
+
+func isNumericDatatype(dt URIRef) bool {
+	switch dt {
+	case XSDInteger, XSDInt, XSDLong, XSDFloat, XSDDouble, XSDDecimal:
+		return true
+	}
+	return false
+}
+
+// compareNumericLexical compares by value two literals of one numeric
+// datatype; 0 means equal values (or both unparseable).
+func compareNumericLexical(a, b Literal) int {
+	switch a.datatype {
+	case XSDInteger, XSDInt, XSDLong:
+		// big.Int: int64 parsing failed on large values and fell back to text order.
+		ai, aok := new(big.Int).SetString(a.lexical, 10)
+		bi, bok := new(big.Int).SetString(b.lexical, 10)
+		switch {
+		case aok && bok:
+			return ai.Cmp(bi)
+		case aok:
+			return -1
+		case bok:
+			return 1
+		}
+		return 0
+	}
+	af, aok := parseFloatLexical(a.lexical)
+	bf, bok := parseFloatLexical(b.lexical)
+	switch {
+	case !aok && !bok:
+		return 0
+	case !aok:
+		return 1
+	case !bok:
+		return -1
+	}
+	an, bn := math.IsNaN(af), math.IsNaN(bf)
+	switch {
+	case an && bn:
+		return 0
+	case an:
+		return -1
+	case bn:
+		return 1
+	case af < bf:
+		return -1
+	case af > bf:
+		return 1
+	}
+	return 0
+}
+
+// parseFloatLexical parses a float lexical form; an out-of-range value
+// (1e400) is +-INF, which ParseFloat returns together with ErrRange.
+func parseFloatLexical(s string) (float64, bool) {
+	f, err := strconv.ParseFloat(s, 64)
+	if err != nil && !errors.Is(err, strconv.ErrRange) {
+		return 0, false
+	}
+	return f, true
 }
 
 // TermSlice attaches sort.Interface to a []Term using CompareTerm ordering.

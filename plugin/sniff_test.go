@@ -67,3 +67,30 @@ func TestFormatFromMIMEGeneric(t *testing.T) {
 		}
 	}
 }
+
+// RDF 1.2 N-Triples/N-Quads documents may open with `VERSION "1.2"`; the
+// keyword used to make every such document "turtle".
+func TestFormatFromContentVersionAnnouncement(t *testing.T) {
+	const (
+		triple = `<http://ex/s> <http://ex/p> <http://ex/o> .`
+		quad   = `<http://ex/s> <http://ex/p> <http://ex/o> <http://ex/g> .`
+	)
+	tests := []struct {
+		name, content, want string
+	}{
+		{"triples", "VERSION \"1.2\"\n" + triple + "\n", "nt"},
+		{"quads", "VERSION \"1.2\"\n" + quad + "\n", "nquads"},
+		{"after a comment", "# c\nVERSION \"1.2\" # v\n" + quad, "nquads"},
+		{"turtle after it", "VERSION \"1.2\"\n<http://ex/s> a <http://ex/C> .", "turtle"},
+		{"announcement alone", "VERSION \"1.2\"\n", "turtle"},
+		{"malformed is turtle as before", "VERSION 1.2\n" + triple, "turtle"},
+	}
+	for _, tc := range tests {
+		t.Run(tc.name, func(t *testing.T) {
+			got, ok := plugin.FormatFromContent([]byte(tc.content))
+			if !ok || got != tc.want {
+				t.Errorf("FormatFromContent = %q, %v; want %q", got, ok, tc.want)
+			}
+		})
+	}
+}

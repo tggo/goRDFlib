@@ -103,6 +103,18 @@ func buildSubjectLines(src []byte, base string, loader ld.DocumentLoader, expand
 	return out
 }
 
+// guardedSubjectLines is buildSubjectLines behind guard: it parses the
+// document's contexts and expands identifiers through json-gold, which can
+// panic on input it did not expect (and a custom DocumentLoader can too). The
+// error is returned before any statement is delivered.
+func guardedSubjectLines(src []byte, cfg *config) (lines subjectLines, err error) {
+	err = guard("provenance identifier expansion", func() error {
+		lines = buildSubjectLines(src, cfg.base, cfg.documentLoader, cfg.expandContext)
+		return nil
+	})
+	return lines, err
+}
+
 // iriExpander returns a function that expands an identifier the way the JSON-LD
 // processor does, using the caller's expand context (WithExpandContext) and then
 // the document's own top-level context, in that order — the same order the
@@ -202,12 +214,26 @@ func scanIDPositions(src []byte, expandCtx any) map[string]int {
 	dec := json.NewDecoder(bytes.NewReader(src))
 	dec.UseNumber()
 
-	// The line each currently-open object started on. An `@id` is reported
-	// against the start of its node object rather than against the `@id` key,
-	// so a reader is sent to the top of the block instead of into its middle.
-	var objectStart []int
-	var pendingKey string
-	expectKey := true
+	// One frame per open container. An `@id` is reported against the start of
+	// its node object rather than against the `@id` key, so a reader is sent to
+	// the top of the block instead of into its middle. State is per container:
+	// a string in an array is never a key, and a value of "@context" (term
+	// definitions, whose "@id" names a term's IRI, not a node) is skipped whole.
+	type frame struct {
+		object    bool
+		start     int    // line the object began on
+		key       string // current key of an object
+		haveKey   bool
+		inContext bool // inside the value of an "@context" key
+	}
+	var stack []frame
+	// valueDone is called when a value (scalar or container) ended in the
+	// innermost container: an object then expects its next key.
+	valueDone := func() {
+		if n := len(stack); n > 0 && stack[n-1].object {
+			stack[n-1].haveKey = false
+		}
+	}
 
 	for {
 		tok, err := dec.Token()
@@ -224,40 +250,41 @@ func scanIDPositions(src []byte, expandCtx any) map[string]int {
 		switch t := tok.(type) {
 		case json.Delim:
 			switch t {
-			case '{':
-				objectStart = append(objectStart, startLine)
-				expectKey = true
-			case '}':
-				if len(objectStart) > 0 {
-					objectStart = objectStart[:len(objectStart)-1]
+			case '{', '[':
+				f := frame{object: t == '{', start: startLine}
+				if n := len(stack); n > 0 {
+					parent := stack[n-1]
+					f.inContext = parent.inContext || (parent.object && parent.haveKey && parent.key == "@context")
 				}
-				expectKey = true
-			case '[':
-				expectKey = false
-			case ']':
-				expectKey = len(objectStart) > 0
+				stack = append(stack, f)
+			case '}', ']':
+				if len(stack) > 0 {
+					stack = stack[:len(stack)-1]
+				}
+				valueDone()
 			}
-			pendingKey = ""
 
 		case string:
-			if expectKey && len(objectStart) > 0 && pendingKey == "" {
-				pendingKey = t
-				expectKey = false
+			n := len(stack)
+			if n == 0 || !stack[n-1].object {
+				continue // a string in an array, or at the top level
+			}
+			f := &stack[n-1]
+			if !f.haveKey {
+				f.key, f.haveKey = t, true
 				continue
 			}
-			if len(objectStart) > 0 && (pendingKey == "@id" || aliases[pendingKey]) {
+			if !f.inContext && (f.key == "@id" || aliases[f.key]) {
 				// Keep the first: a document may state the same node twice, and
 				// the earlier block is the one a reader calls its definition.
 				if _, seen := positions[t]; !seen {
-					positions[t] = objectStart[len(objectStart)-1]
+					positions[t] = f.start
 				}
 			}
-			pendingKey = ""
-			expectKey = len(objectStart) > 0
+			f.haveKey = false
 
 		default:
-			pendingKey = ""
-			expectKey = len(objectStart) > 0
+			valueDone()
 		}
 	}
 }

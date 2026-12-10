@@ -198,6 +198,11 @@ func (c *converter) statements(ds *ld.RDFDataset) (stmts []statement, ok bool) {
 					o = rdflibgo.NewLiteral(on.Value, rdflibgo.WithLang(on.Language))
 				case on.Language != "":
 					return nil, false
+				case on.Datatype == rdflibgo.RDFDirLangString.Value():
+					// No language: the N-Quads parser rejects this literal
+					// ("rdf:dirLangString requires a language tag"), so the
+					// text path has to see it and report or skip it.
+					return nil, false
 				case on.Datatype == ld.XSDString:
 					o = rdflibgo.NewLiteral(on.Value)
 				default:

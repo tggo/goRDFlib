@@ -92,6 +92,10 @@ func literalFromN3(n3 string) (Literal, error) {
 		return Literal{}, fmt.Errorf("term: invalid datatype in literal: %q", afterQuote)
 	}
 
+	if afterQuote != "" {
+		return Literal{}, fmt.Errorf("term: unexpected text %q after literal %q", afterQuote, n3)
+	}
+
 	// Plain string literal (xsd:string)
 	return NewLiteral(lexical), nil
 }
@@ -231,17 +235,29 @@ func parseOneTermN3(s string) (Term, string, error) {
 			depth := 1
 			i := 3
 			for i < len(s) && depth > 0 {
-				if strings.HasPrefix(s[i:], "<<(") {
+				switch {
+				case s[i] == '"':
+					// A literal may contain "<<(" or ")>>"; skip it whole.
+					n := consumeLiteralN3(s[i:])
+					if n == 0 {
+						n = 1
+					}
+					i += n
+				case strings.HasPrefix(s[i:], "<<("):
 					depth++
 					i += 3
-				} else if strings.HasPrefix(s[i:], ")>>") {
+				case strings.HasPrefix(s[i:], ")>>"):
 					depth--
-					if depth == 0 {
-						i += 3
-						break
-					}
 					i += 3
-				} else {
+				case s[i] == '<':
+					// An IRI is opaque: skip to its closing '>'.
+					end := strings.IndexByte(s[i:], '>')
+					if end < 0 {
+						i = len(s)
+					} else {
+						i += end + 1
+					}
+				default:
 					i++
 				}
 			}
@@ -265,12 +281,12 @@ func parseOneTermN3(s string) (Term, string, error) {
 
 	case s[0] == '"':
 		// Literal
-		lit, err := literalFromN3(s)
+		// Find where the literal ends first: literalFromN3 rejects text after it.
+		consumed := consumeLiteralN3(s)
+		lit, err := literalFromN3(s[:consumed])
 		if err != nil {
 			return nil, "", err
 		}
-		// Need to find where literal ends to get remaining string
-		consumed := consumeLiteralN3(s)
 		return lit, s[consumed:], nil
 
 	default:

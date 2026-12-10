@@ -8,11 +8,13 @@ package rdfloader
 import (
 	"bytes"
 	"context"
+	"errors"
 	"fmt"
 	"io"
 	"net/http"
 	"net/url"
 	"os"
+	"path/filepath"
 	"time"
 
 	"github.com/tggo/goRDFlib/graph"
@@ -41,15 +43,17 @@ func WithTimeout(d time.Duration) Option {
 
 // WithMaxLineLength raises the per-line byte cap of the line-based parsers
 // (N-Triples, N-Quads) for inputs that pack large literals onto one line.
-// It has no effect on Turtle, TriG, RDF/XML or JSON-LD, which are not line-based.
+// It has no effect on Turtle, TriG, RDF/XML or JSON-LD, which are not line-based
+// (JSON-LD has only the unbounded switch, WithUnboundedLines).
 func WithMaxLineLength(n int) Option {
 	return func(l *defaultLoader) { l.maxLineLen = n }
 }
 
 // WithUnboundedLines removes the per-line byte cap of the line-based parsers
 // (N-Triples, N-Quads). Use it when the longest line cannot be bounded ahead of
-// time; see nq.WithUnboundedLines for the memory trade-off. No effect on
-// Turtle, TriG, RDF/XML or JSON-LD.
+// time; see nq.WithUnboundedLines for the memory trade-off. It also reaches
+// JSON-LD, whose expansion goes through N-Quads lines (jsonld.WithUnboundedLines).
+// No effect on Turtle, TriG or RDF/XML.
 func WithUnboundedLines() Option {
 	return func(l *defaultLoader) { l.unbounded = true }
 }
@@ -78,6 +82,10 @@ type defaultLoader struct {
 	unbounded            bool
 	preserveBlankNodeIDs bool
 	maxParseDepth        int
+	// base is the retrieval URI of the document being parsed (set on a
+	// per-load copy of the loader): relative IRIs resolve against it, as RFC
+	// 3986 §5.1.3 has it. Empty means no base.
+	base string
 }
 
 // DefaultLoader returns a Loader that handles file:// and http(s):// URIs.
@@ -123,10 +131,22 @@ func (l *defaultLoader) loadFile(ctx context.Context, g *graph.Graph, path strin
 	}
 	defer f.Close()
 
+	// The retrieval URI of a file is its file:// URL.
+	if abs, err := filepath.Abs(path); err == nil {
+		cp := *l
+		cp.base = (&url.URL{Scheme: "file", Path: filepath.ToSlash(abs)}).String()
+		l = &cp
+	}
+
 	format, ok := plugin.FormatFromFilename(path)
 	if !ok {
 		buf := make([]byte, 4096)
-		n, _ := io.ReadFull(f, buf)
+		n, err := io.ReadFull(f, buf)
+		if err != nil && !errors.Is(err, io.EOF) && !errors.Is(err, io.ErrUnexpectedEOF) {
+			// A short read is normal; any other error is not "empty" or
+			// "undetectable", and parsing the rest would report something else.
+			return fmt.Errorf("rdfloader: reading %q to detect its format: %w", path, err)
+		}
 		if n == 0 {
 			return fmt.Errorf("rdfloader: empty file %q", path)
 		}
@@ -155,6 +175,14 @@ func (l *defaultLoader) loadHTTP(ctx context.Context, g *graph.Graph, uri string
 	}
 	defer resp.Body.Close()
 
+	// The retrieval URI is where the body came from: the final URL after any
+	// redirect (RFC 3986 §5.1.3).
+	if resp.Request != nil && resp.Request.URL != nil {
+		cp := *l
+		cp.base = resp.Request.URL.String()
+		l = &cp
+	}
+
 	if resp.StatusCode != http.StatusOK {
 		return fmt.Errorf("rdfloader: HTTP %d for %q", resp.StatusCode, uri)
 	}
@@ -174,7 +202,10 @@ func (l *defaultLoader) loadHTTP(ctx context.Context, g *graph.Graph, uri string
 	// Content sniffing: buffer prefix, detect, then replay with remaining body.
 	// A generic Content-Type (text/plain, octet-stream) ends up here too.
 	buf := make([]byte, 4096)
-	n, _ := io.ReadFull(resp.Body, buf)
+	n, err := io.ReadFull(resp.Body, buf)
+	if err != nil && !errors.Is(err, io.EOF) && !errors.Is(err, io.ErrUnexpectedEOF) {
+		return fmt.Errorf("rdfloader: reading %q to detect its format: %w", uri, err)
+	}
 	if n == 0 {
 		return fmt.Errorf("rdfloader: empty response from %q", uri)
 	}
@@ -193,8 +224,11 @@ func (l *defaultLoader) loadHTTP(ctx context.Context, g *graph.Graph, uri string
 }
 
 // parseFormat dispatches to the appropriate parser by format name, forwarding
-// the line-length options to the line-based parsers (N-Triples, N-Quads) and
-// the nesting limit to Turtle and TriG.
+// the line-length options to the line-based parsers (N-Triples, N-Quads; and
+// JSON-LD, which parses through N-Quads lines) and the nesting limit to
+// Turtle and TriG. A retrieval base (l.base) goes to the formats that allow
+// relative IRIs: Turtle, TriG, RDF/XML and JSON-LD. N-Triples and N-Quads
+// forbid relative IRIs, so they get none.
 // The blank-node identity option is forwarded to every format.
 func (l *defaultLoader) parseFormat(ctx context.Context, g *graph.Graph, r io.Reader, format string) error {
 	switch format {
@@ -205,6 +239,9 @@ func (l *defaultLoader) parseFormat(ctx context.Context, g *graph.Graph, r io.Re
 		}
 		if l.maxParseDepth > 0 {
 			opts = append(opts, turtle.WithMaxParseDepth(l.maxParseDepth))
+		}
+		if l.base != "" {
+			opts = append(opts, turtle.WithBase(l.base))
 		}
 		return turtle.Parse(ctx, g, r, opts...)
 	case "nt":
@@ -219,6 +256,9 @@ func (l *defaultLoader) parseFormat(ctx context.Context, g *graph.Graph, r io.Re
 		if l.maxParseDepth > 0 {
 			opts = append(opts, trig.WithMaxParseDepth(l.maxParseDepth))
 		}
+		if l.base != "" {
+			opts = append(opts, trig.WithBase(l.base))
+		}
 		return trig.Parse(ctx, g, r, opts...)
 	case "xml":
 		var opts []rdfxml.Option
@@ -228,11 +268,20 @@ func (l *defaultLoader) parseFormat(ctx context.Context, g *graph.Graph, r io.Re
 		if l.maxParseDepth > 0 {
 			opts = append(opts, rdfxml.WithMaxParseDepth(l.maxParseDepth))
 		}
+		if l.base != "" {
+			opts = append(opts, rdfxml.WithBase(l.base))
+		}
 		return rdfxml.Parse(ctx, g, r, opts...)
 	case "json-ld":
 		var opts []jsonld.Option
 		if l.preserveBlankNodeIDs {
 			opts = append(opts, jsonld.WithPreserveBlankNodeIDs())
+		}
+		if l.unbounded {
+			opts = append(opts, jsonld.WithUnboundedLines())
+		}
+		if l.base != "" {
+			opts = append(opts, jsonld.WithBase(l.base))
 		}
 		return jsonld.Parse(ctx, g, r, opts...)
 	default:

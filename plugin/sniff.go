@@ -18,6 +18,9 @@ const sniffLimit = 4096
 //     makes it Turtle. Otherwise it is N-Triples, or N-Quads when any
 //     statement has four terms.
 //
+// A `VERSION "1.2"` line is skipped, so it does not by itself make a document
+// Turtle; the statements after it decide.
+//
 // Limits: TriG is never reported (its graph blocks look like Turtle until the
 // '{', and a document without them is Turtle anyway); a Turtle document whose
 // first 4 KiB happen to be plain N-Triples is reported as "nt", which still
@@ -69,6 +72,7 @@ func skipSpaceAndComments(s string) string {
 // ends the scan without a verdict on the rest.
 func sniffTriples(s string) (string, bool) {
 	terms, maxTerms := 0, 0
+	sawVersion := false
 	var outer []int // term counts of the statements enclosing open triple terms
 	for i := 0; i < len(s); {
 		c := s[i]
@@ -140,6 +144,15 @@ func sniffTriples(s string) (string, bool) {
 			terms = outer[len(outer)-1] + 1
 			outer = outer[:len(outer)-1]
 			i += 3
+		case c == 'V' && terms == 0 && len(outer) == 0 && versionLineAt(s, i):
+			// An RDF 1.2 `VERSION "1.2"` announcement is N-Triples/N-Quads
+			// syntax as much as Turtle's: skip the line and judge the statements.
+			sawVersion = true
+			if j := strings.IndexByte(s[i:], '\n'); j < 0 {
+				i = len(s)
+			} else {
+				i += j
+			}
 		default:
 			// ';' ',' '[' '(' prefixed names, keywords, numbers, booleans.
 			return "turtle", true
@@ -147,6 +160,9 @@ func sniffTriples(s string) (string, bool) {
 	}
 	maxTerms = max(maxTerms, terms)
 	if maxTerms == 0 {
+		if sawVersion {
+			return "turtle", true // an announcement alone says nothing more
+		}
 		return "", false
 	}
 	if maxTerms >= 4 {
@@ -171,4 +187,30 @@ func skipString(s string, i int) int {
 
 func isAlnum(c byte) bool {
 	return c >= 'a' && c <= 'z' || c >= 'A' && c <= 'Z' || c >= '0' && c <= '9'
+}
+
+// versionLineAt reports whether the line starting at s[i] is a well-formed
+// `VERSION "..."` announcement: the upper-case keyword, blanks, one
+// double-quoted string without escapes, then at most a comment. (The N-Triples
+// parser's own check is internal/ntsyntax.VersionLine; plugin cannot import it,
+// since ntsyntax imports the root package, which imports plugin.)
+func versionLineAt(s string, i int) bool {
+	line := s[i:]
+	if j := strings.IndexByte(line, '\n'); j >= 0 {
+		line = line[:j]
+	}
+	rest, ok := strings.CutPrefix(strings.TrimSpace(line), "VERSION")
+	if !ok || rest == "" || (rest[0] != ' ' && rest[0] != '\t') {
+		return false
+	}
+	rest = strings.TrimLeft(rest, " \t")
+	if rest == "" || rest[0] != '"' {
+		return false
+	}
+	end := strings.IndexByte(rest[1:], '"')
+	if end < 0 || strings.ContainsAny(rest[1:1+end], "\\\r") {
+		return false
+	}
+	tail := strings.TrimLeft(rest[end+2:], " \t")
+	return tail == "" || tail[0] == '#'
 }

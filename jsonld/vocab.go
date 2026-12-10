@@ -3,8 +3,9 @@ package jsonld
 import (
 	"bytes"
 	"encoding/json"
-	"net/url"
 	"strings"
+
+	"github.com/tggo/goRDFlib/internal/iri"
 )
 
 // resolveEmptyFragmentVocab works around a json-gold v0.8.0 bug (still present
@@ -125,21 +126,10 @@ func isRelativeRef(s string) bool {
 	return true
 }
 
-// resolveIRI resolves ref against base per RFC 3986 and, unlike
-// url.URL.String, keeps an empty fragment. It returns ref unchanged when
-// either does not parse or base is not absolute (json-gold then reports it).
+// resolveIRI resolves ref against base per RFC 3986 §5.2 through
+// internal/iri (never net/url: it percent-encodes non-ASCII, drops an empty
+// fragment and mangles opaque bases such as urn:x:a). It returns ref unchanged
+// when base is not absolute (json-gold then reports it).
 func resolveIRI(base, ref string) string {
-	b, err := url.Parse(base)
-	if err != nil || !b.IsAbs() {
-		return ref
-	}
-	r, err := url.Parse(ref)
-	if err != nil {
-		return ref
-	}
-	out := b.ResolveReference(r).String()
-	if strings.HasSuffix(ref, "#") && !strings.HasSuffix(out, "#") {
-		out += "#"
-	}
-	return out
+	return iri.Resolve(base, ref)
 }
