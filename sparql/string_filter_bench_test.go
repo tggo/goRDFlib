@@ -23,3 +23,30 @@ func BenchmarkStringFilter(b *testing.B) {
 		}
 	}
 }
+
+// BenchmarkKeptRows is the other side of borrowed rows (issue #98
+// follow-up): a BGP whose every row is kept. own: each row built in its own
+// map; borrowed: built in the working map and copied.
+func BenchmarkKeptRows(b *testing.B) {
+	g := graph.NewGraph()
+	rdfType := term.NewURIRefUnsafe("http://www.w3.org/1999/02/22-rdf-syntax-ns#type")
+	for i := range 20000 {
+		g.Add(b.Context(), term.NewURIRefUnsafe(fmt.Sprintf("http://example.org/c%d", i)), rdfType, term.NewURIRefUnsafe(fmt.Sprintf("http://example.org/Class%d", i%10)))
+	}
+	pq, _ := Parse(`SELECT ?c WHERE { ?c a <http://example.org/Class3> }`)
+	for _, mode := range []struct {
+		name string
+		off  bool
+	}{{"own", false}, {"borrowed", true}} {
+		b.Run(mode.name, func(b *testing.B) {
+			offOwnedRows = mode.off
+			defer func() { offOwnedRows = false }()
+			b.ReportAllocs()
+			for b.Loop() {
+				if _, err := EvalQuery(g, pq, nil); err != nil {
+					b.Fatal(err)
+				}
+			}
+		})
+	}
+}

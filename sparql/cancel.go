@@ -47,6 +47,10 @@ type evalCtx struct {
 	// args is the stack built-in function arguments are evaluated into
 	// (argSlots).
 	args []rdflibgo.Term
+	// ownRows is set while a BGP yields to a consumer that keeps every row
+	// (collectBGPSolutions): the last pattern then builds each row in its
+	// own map instead of the working map (levelRow).
+	ownRows bool
 	// done is ctx.Done(), nil when ctx can never be done.
 	done <-chan struct{}
 	// n counts calls to stop. It is the evaluation's work so far, for

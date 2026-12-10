@@ -1505,8 +1505,20 @@ func evalBGPInOrder(ec *evalCtx, g *rdflibgo.Graph, triples []Triple, bindings m
 // order given and collects at most limit solutions (limit <= 0: all of them).
 func collectBGPSolutions(ec *evalCtx, g *rdflibgo.Graph, triples []Triple, bindings map[string]rdflibgo.Term, prefixes map[string]string, limit int) []map[string]rdflibgo.Term {
 	var results []map[string]rdflibgo.Term
+	// With patterns, every row reaching yield was built by the last one, in
+	// a map of its own (levelRow) or by matchTripleTermPattern, also fresh.
+	// Without, it is the caller's bindings and must be copied.
+	owned := len(triples) > 0 && ec != nil && !offOwnedRows
+	if owned {
+		saved := ec.ownRows
+		ec.ownRows = true
+		defer func() { ec.ownRows = saved }()
+	}
 	eachBGPSolution(ec, g, triples, bindings, prefixes, func(b map[string]rdflibgo.Term) bool {
-		results = append(results, keepRow(b))
+		if !owned {
+			b = keepRow(b)
+		}
+		results = append(results, b)
 		return limit <= 0 || len(results) < limit
 	})
 	return results
@@ -1583,7 +1595,7 @@ func eachBGPSolution(ec *evalCtx, g *rdflibgo.Graph, triples []Triple, bindings 
 			cont = false
 			return false
 		}
-		nb := borrowedRow(&scratch, bindings)
+		nb := levelRow(ec, &scratch, bindings, len(rest) == 0)
 
 		if strings.HasPrefix(tp.Subject, "?") {
 			if !bindVar(nb, bindings, tp.Subject[1:], t.Subject) {
@@ -1703,7 +1715,7 @@ func eachPathSolution(ec *evalCtx, g *rdflibgo.Graph, tp Triple, rest []Triple, 
 		}
 		nb := matched
 		if nb == nil {
-			nb = borrowedRow(&scratch, bindings)
+			nb = levelRow(ec, &scratch, bindings, len(rest) == 0)
 		}
 
 		if strings.HasPrefix(tp.Subject, "?") {

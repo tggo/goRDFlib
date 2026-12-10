@@ -273,6 +273,8 @@ func TestOptimisationsDoNotChangeAnswers(t *testing.T) {
 	transientLiteralHook = func() { transient++ }
 	borrowed := 0
 	borrowedRowHook = func() { borrowed++ }
+	owned := 0
+	ownedRowHook = func() { owned++ }
 	slots := 0
 	argSlotsHook = func() { slots++ }
 	// A GRAPH ?g side switches to evaluated-once at its first row.
@@ -283,7 +285,7 @@ func TestOptimisationsDoNotChangeAnswers(t *testing.T) {
 	minRows := rowIndexMin
 	rowIndexMin = 1
 	defer func() {
-		pathProbeHook, joinRightSideHook, optionalRightSideHook, graphPreBoundHook, rowIndexHook, graphProbeHook, graphJoinOnceHook, transientLiteralHook, borrowedRowHook, argSlotsHook = nil, nil, nil, nil, nil, nil, nil, nil, nil, nil
+		pathProbeHook, joinRightSideHook, optionalRightSideHook, graphPreBoundHook, rowIndexHook, graphProbeHook, graphJoinOnceHook, transientLiteralHook, borrowedRowHook, argSlotsHook, ownedRowHook = nil, nil, nil, nil, nil, nil, nil, nil, nil, nil, nil
 		rowIndexMin, graphOnceSlack = minRows, slack
 	}()
 	n := 600
@@ -347,6 +349,9 @@ func TestOptimisationsDoNotChangeAnswers(t *testing.T) {
 	}
 	if borrowed < n {
 		t.Errorf("only %d borrowed BGP rows were built", borrowed)
+	}
+	if owned < n {
+		t.Errorf("only %d kept BGP rows were built in their own map", owned)
 	}
 	if transient < n/10 {
 		t.Errorf("only %d transient string literals were built: the generator no longer exercises newStringLiteral", transient)

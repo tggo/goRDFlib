@@ -40,7 +40,14 @@ var (
 	// offGraphIndex makes graphProbe look graphs up one by one instead of
 	// asking a store.GraphIndexStore which graphs hold a match.
 	offGraphIndex bool
+	// offOwnedRows builds kept BGP rows in the working map and copies them
+	// (levelRow).
+	offOwnedRows bool
 )
+
+// ownedRowHook, when set, is called for every BGP row built in its own map
+// for a consumer that keeps it (levelRow).
+var ownedRowHook func()
 
 // graphIndexHook, when set, is called for every probe pattern a
 // store.GraphIndexStore answered (graphProbe.indexFor).

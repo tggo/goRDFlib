@@ -36,6 +36,21 @@ func borrowedRow(scratch *map[string]rdflibgo.Term, bindings map[string]rdflibgo
 	return row
 }
 
+// levelRow returns the row for one matched triple of a BGP level: the
+// working map, or, at the last pattern of a BGP whose consumer keeps every
+// row (ec.ownRows), a map of its own. Building a kept row in the working map
+// and copying it wrote every variable twice (issue #98 follow-up: 2,149 kept
+// rows 0.70 -> 0.85 ms). offOwnedRows turns it off.
+func levelRow(ec *evalCtx, scratch *map[string]rdflibgo.Term, bindings map[string]rdflibgo.Term, last bool) map[string]rdflibgo.Term {
+	if last && ec != nil && ec.ownRows && !offOwnedRows {
+		if ownedRowHook != nil {
+			ownedRowHook()
+		}
+		return copyBindings(bindings)
+	}
+	return borrowedRow(scratch, bindings)
+}
+
 // keepRow returns a row a consumer may keep: a copy of a borrowed one.
 func keepRow(b map[string]rdflibgo.Term) map[string]rdflibgo.Term {
 	if offBorrowedRows {
