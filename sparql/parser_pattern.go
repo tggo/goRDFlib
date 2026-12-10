@@ -179,6 +179,7 @@ func (p *sparqlParser) parseGroupGraphPattern() (Pattern, error) {
 
 		// BIND
 		if p.matchKeywordCI("BIND") {
+			bindPos := p.pos
 			p.pos += 4
 			flushTriples()
 			scope = p.nextBGP()
@@ -203,7 +204,7 @@ func (p *sparqlParser) parseGroupGraphPattern() (Pattern, error) {
 			if result == nil {
 				result = &BGP{}
 			}
-			result = &BindPattern{Pattern: result, Expr: expr, Var: v}
+			result = &BindPattern{Pattern: result, Expr: expr, Var: v, pos: bindPos}
 			undotted = false
 			p.skipOptionalDot()
 			continue

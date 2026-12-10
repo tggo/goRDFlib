@@ -165,7 +165,7 @@ func validateBindScope(p Pattern) error {
 		// Check if BIND variable is already used in the inner pattern
 		vars := collectPatternVars(pat.Pattern)
 		if vars[pat.Var] {
-			return fmt.Errorf("sparql parse error: BIND variable ?%s already in scope", pat.Var)
+			return fmt.Errorf("sparql parse error at pos %d: BIND variable ?%s already in scope (SPARQL 1.1 section 18.2.1)", pat.pos, pat.Var)
 		}
 		return validateBindScope(pat.Pattern)
 	case *JoinPattern:

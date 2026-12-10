@@ -131,6 +131,7 @@ type BindPattern struct {
 	Pattern Pattern
 	Expr    Expr
 	Var     string
+	pos     int // byte offset of the BIND keyword, for scope errors found after parsing
 }
 
 func (*BindPattern) isPattern() {}

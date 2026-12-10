@@ -63,7 +63,8 @@ func TestGrammarGapsAcceptedAndEvaluated(t *testing.T) {
 }
 
 // Text that is no SPARQL and used to be accepted. Each error carries a
-// position, except the BIND scope ones, which are found on the finished tree.
+// position, the BIND scope ones included (they are found on the finished tree
+// and report where the BIND started).
 func TestGrammarGapsRejected(t *testing.T) {
 	for _, tc := range []struct {
 		name, q string
@@ -79,9 +80,9 @@ func TestGrammarGapsRejected(t *testing.T) {
 		{"missing close bracket", `SELECT * WHERE { ?s ?p ?o FILTER((?o) }`, false},
 		{"missing comma in arguments", `SELECT (CONCAT("a" "b") AS ?x) WHERE {}`, false},
 		{"trailing garbage", `SELECT * WHERE { ?s ?p ?o } garbage`, false},
-		{"BIND over a GRAPH variable", `SELECT * WHERE { GRAPH ?o { ?s ?p ?x } BIND(1 AS ?o) }`, true},
-		{"BIND over a VALUES variable", `SELECT * WHERE { VALUES ?o { 1 } BIND(1 AS ?o) }`, true},
-		{"BIND over a triple term variable", `SELECT * WHERE { ?s ?p <<( ?a ?b ?o )>> BIND(1 AS ?o) }`, true},
+		{"BIND over a GRAPH variable", `SELECT * WHERE { GRAPH ?o { ?s ?p ?x } BIND(1 AS ?o) }`, false},
+		{"BIND over a VALUES variable", `SELECT * WHERE { VALUES ?o { 1 } BIND(1 AS ?o) }`, false},
+		{"BIND over a triple term variable", `SELECT * WHERE { ?s ?p <<( ?a ?b ?o )>> BIND(1 AS ?o) }`, false},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			_, err := Parse(tc.q)

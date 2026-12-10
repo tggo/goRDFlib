@@ -311,23 +311,32 @@ func extractDatePart(dt, part string) (string, bool) {
 	return "", false
 }
 
+// extractTimezone returns the timezone of an xsd:dateTime, xsd:date or
+// xsd:time lexical form as a dayTimeDuration lexical (XPath fn:timezone-from-*,
+// SPARQL 1.1 section 17.4.5.8). It reads the suffix, not a full RFC 3339 parse,
+// because a date and a time have no such form. ok is false when the value has
+// no timezone: that is an error for TIMEZONE, not an empty duration.
 func extractTimezone(dt string) (string, bool) {
-	t, err := time.Parse(time.RFC3339, dt)
-	if err != nil {
+	tz, _ := extractTZ(dt)
+	if tz == "" {
 		return "", false
 	}
-	_, offset := t.Zone()
-	if offset == 0 {
+	if tz == "Z" {
+		return "PT0S", true
+	}
+	hours, errH := strconv.Atoi(tz[1:3])
+	minutes, errM := strconv.Atoi(tz[4:6])
+	if errH != nil || errM != nil {
+		return "", false
+	}
+	if hours == 0 && minutes == 0 {
 		return "PT0S", true
 	}
 	// The sign belongs to the whole duration: -00:30 is "-PT30M", not "PT0H-30M".
 	sign := ""
-	if offset < 0 {
+	if tz[0] == '-' {
 		sign = "-"
-		offset = -offset
 	}
-	hours := offset / 3600
-	minutes := (offset % 3600) / 60
 	switch {
 	case minutes == 0:
 		return fmt.Sprintf("%sPT%dH", sign, hours), true
