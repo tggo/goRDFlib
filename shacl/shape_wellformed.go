@@ -36,6 +36,7 @@ func illFormedShapes(g *Graph, shapes map[string]*Shape) []error {
 	var errs []error
 	pathPred := IRI(SH + "path")
 	seen := map[string]bool{}
+	components := parseConstraintComponents(g)
 	for _, key := range slices.Sorted(maps.Keys(shapes)) {
 		s := shapes[key]
 		errs = append(errs, illFormedAnnotations(g, s, seen)...)
@@ -46,6 +47,7 @@ func illFormedShapes(g *Graph, shapes map[string]*Shape) []error {
 			}
 		}
 		errs = append(errs, illFormedPatterns(g, s)...)
+		errs = append(errs, illFormedComponentUses(g, s, components)...)
 		if !s.IsProperty {
 			continue
 		}

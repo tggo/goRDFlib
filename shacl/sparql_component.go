@@ -1,6 +1,20 @@
 package shacl
 
-import "github.com/tggo/goRDFlib/term"
+import (
+	"fmt"
+	"slices"
+	"sort"
+
+	"github.com/tggo/goRDFlib/term"
+)
+
+// maxComponentCombinations bounds how many parameter-value combinations of one
+// component one shape may declare. The product of the value counts grows
+// multiplicatively, so a hostile shapes graph with ten parameters of ten
+// values each would otherwise declare 10^10 constraints. Past the bound the
+// first combinations (in value order) are kept and the shape is reported as
+// ill-formed.
+const maxComponentCombinations = 1024
 
 // SPARQLComponentConstraint implements custom SPARQL-based constraint components
 // defined via sh:ConstraintComponent with sh:validator / sh:nodeValidator / sh:propertyValidator.
@@ -11,6 +25,10 @@ type SPARQLComponentConstraint struct {
 	Validator     *validatorDef   // selected validator (node/property/generic)
 	Prefixes      string          // PREFIX preamble for the validator query
 	Messages      []Term          // sh:message on the component itself, the fallback for the validator's
+	// Overflow marks a shape whose parameter values multiply past
+	// maxComponentCombinations. The constraint then runs no query and fails
+	// every focus node, so the shape cannot pass by having been cut short.
+	Overflow bool
 }
 
 type paramDef struct {
@@ -33,6 +51,9 @@ func (c *SPARQLComponentConstraint) ComponentIRI() string {
 func (c *SPARQLComponentConstraint) Evaluate(ctx *evalContext, shape *Shape, focusNode Term, valueNodes []Term) []ValidationResult {
 	if c.Validator == nil {
 		return nil
+	}
+	if c.Overflow {
+		return []ValidationResult{c.failedResult(shape, focusNode, focusNode)}
 	}
 
 	fullQuery := normalizeDollarVars(c.Prefixes + c.Validator.Query)
@@ -294,18 +315,11 @@ func buildComponentConstraints(g *Graph, s *Shape, components []componentDef) []
 	var result []Constraint
 
 	for _, cd := range components {
-		paramValues := make(map[string]Term)
-		allRequired := true
-		for _, param := range cd.Parameters {
-			vals := g.Objects(s.ID, param.Path)
-			if len(vals) > 0 {
-				paramValues[param.Path.Value()] = vals[0]
-			} else if !param.Optional {
-				allRequired = false
-				break
-			}
+		combos, overflow, _ := componentCombinations(g, s, cd)
+		if overflow {
+			combos = []map[string]Term{{}}
 		}
-		if !allRequired || len(paramValues) == 0 {
+		if len(combos) == 0 {
 			continue
 		}
 
@@ -329,14 +343,19 @@ func buildComponentConstraints(g *Graph, s *Shape, components []componentDef) []
 
 		prefixes := resolvePrefixesForValidator(g, cd, validator)
 
-		result = append(result, &SPARQLComponentConstraint{
-			ComponentNode: cd.Node,
-			Parameters:    cd.Parameters,
-			ParamValues:   paramValues,
-			Validator:     validator,
-			Prefixes:      prefixes,
-			Messages:      cd.Messages,
-		})
+		// One constraint per combination of parameter values (see
+		// componentCombinations); each one binds its own values.
+		for _, paramValues := range combos {
+			result = append(result, &SPARQLComponentConstraint{
+				ComponentNode: cd.Node,
+				Parameters:    cd.Parameters,
+				ParamValues:   paramValues,
+				Validator:     validator,
+				Prefixes:      prefixes,
+				Messages:      cd.Messages,
+				Overflow:      overflow,
+			})
+		}
 	}
 
 	return result
@@ -370,4 +389,113 @@ func checkComponentPreBound(queryTemplate string, bindings map[string]string, in
 		queryTemplate = preBindQuery(queryTemplate, map[string]string{"PATH": path})
 	}
 	return checkPreBound(queryTemplate, bindings, initBindings)
+}
+
+// componentCombinations returns the parameter-value maps that shape s declares
+// for component cd, one per constraint, and the problems found on the way.
+//
+// SHACL 1.0 §2.1.1: for a component with a single parameter, "each value of
+// such a parameter declares an individual constraint. The interpretation of
+// such declarations is conjunction, i.e. all constraints apply." The built-in
+// sh:class, sh:datatype and the others work that way. For a component with
+// several parameters the spec says "Shapes that have more than one value for
+// any of the parameters of such components are ill-formed" (sh:pattern with
+// sh:flags is its example). The spec leaves that shape without a meaning, so
+// it is reported as ErrIllFormedShape (an error under WithStrictShapes) and
+// otherwise evaluated as the cross product of the values, which is what the
+// built-in sh:pattern does with several values (every pattern, the first
+// flags). A parameter with no value is skipped if it is optional; a missing
+// mandatory parameter means the shape does not declare the component at all
+// (§2.1.1). Values are sorted, so the combinations come out in the same order
+// whatever the load order.
+//
+// overflow is true when the cross product of a multi-parameter component is
+// over maxComponentCombinations; combos is then nil and the caller must fail
+// the shape closed rather than check part of it.
+func componentCombinations(g *Graph, s *Shape, cd componentDef) (combos []map[string]Term, overflow bool, problems []error) {
+	type column struct {
+		key  string
+		vals []Term
+	}
+	var cols []column
+	for _, param := range cd.Parameters {
+		vals := slices.Clone(g.Objects(s.ID, param.Path))
+		if len(vals) == 0 {
+			if param.Optional {
+				continue
+			}
+			return nil, false, nil
+		}
+		sort.Slice(vals, func(i, j int) bool { return vals[i].String() < vals[j].String() })
+		vals = slices.CompactFunc(vals, func(a, b Term) bool { return a.String() == b.String() })
+		if len(vals) > 1 && len(cd.Parameters) > 1 {
+			problems = append(problems, fmt.Errorf("%w: shape %s has %d values for %s, a parameter of the multi-parameter component %s; it must have at most one (SHACL 2.1.1), so the component is applied to every combination",
+				ErrIllFormedShape, s.ID, len(vals), shortName(param.Path.Value()), cd.Node))
+		}
+		cols = append(cols, column{param.Path.Value(), vals})
+	}
+	if len(cols) == 0 {
+		return nil, false, nil
+	}
+	slices.SortFunc(cols, func(a, b column) int {
+		if a.key < b.key {
+			return -1
+		}
+		if a.key > b.key {
+			return 1
+		}
+		return 0
+	})
+
+	// A single parameter yields one constraint per value, uncapped. Several
+	// parameters multiply, so the product is checked without building it.
+	if len(cd.Parameters) > 1 {
+		total := 1
+		for _, c := range cols {
+			if total > maxComponentCombinations/len(c.vals) {
+				problems = append(problems, fmt.Errorf("%w: shape %s declares more than %d value combinations for the component %s; the shape fails for every focus node",
+					ErrIllFormedShape, s.ID, maxComponentCombinations, cd.Node))
+				return nil, true, problems
+			}
+			total *= len(c.vals)
+		}
+	}
+
+	total := 1
+	for _, c := range cols {
+		total *= len(c.vals)
+	}
+	combos = make([]map[string]Term, 0, total)
+	idx := make([]int, len(cols))
+	for {
+		m := make(map[string]Term, len(cols))
+		for i, c := range cols {
+			m[c.key] = c.vals[idx[i]]
+		}
+		combos = append(combos, m)
+		// Advance the last column fastest.
+		i := len(cols) - 1
+		for ; i >= 0; i-- {
+			idx[i]++
+			if idx[i] < len(cols[i].vals) {
+				break
+			}
+			idx[i] = 0
+		}
+		if i < 0 {
+			break
+		}
+	}
+	return combos, false, problems
+}
+
+// illFormedComponentUses reports the shapes whose values for a custom
+// component's parameters are ill-formed or exceed the combination bound.
+func illFormedComponentUses(g *Graph, s *Shape, components []componentDef) []error {
+	var errs []error
+	for _, cd := range components {
+		_, _, problems := componentCombinations(g, s, cd)
+		errs = append(errs, problems...)
+	}
+	return errs
 }
