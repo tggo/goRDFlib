@@ -597,6 +597,10 @@ func containsDirSep(lang string) bool {
 
 // parseTripleTerm parses <<( s p o )>> (the "<<(" is consumed).
 func (p *srlParser) parseTripleTerm(mode srlMode) (SRLTerm, error) {
+	if err := p.enter(); err != nil {
+		return SRLTerm{}, err
+	}
+	defer p.leave()
 	s, err := p.parseSimpleTerm(mode)
 	if err != nil {
 		return SRLTerm{}, err

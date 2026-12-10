@@ -130,7 +130,7 @@ const maxSRLDepth = 1000
 // enter counts one level of nesting; call "defer p.leave()" after it succeeds.
 func (p *srlParser) enter() error {
 	if p.depth >= maxSRLDepth {
-		return fmt.Errorf("nesting deeper than %d levels (limit maxSRLDepth)", maxSRLDepth)
+		return fmt.Errorf("nesting deeper than %d levels (limit maxSRLDepth) near position %d", maxSRLDepth, p.lexer.pos)
 	}
 	p.depth++
 	return nil
