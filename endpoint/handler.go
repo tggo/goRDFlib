@@ -5,6 +5,7 @@ import (
 	"errors"
 	"fmt"
 	"net/http"
+	"net/url"
 	"runtime/debug"
 	"strings"
 	"time"
@@ -156,6 +157,15 @@ func (h *Handler) serve(rw http.ResponseWriter, r *http.Request, rt route) {
 	hdr.Set("X-Content-Type-Options", "nosniff")
 	defer x.finish()
 	defer x.recoverPanic()
+
+	// Every handler below reads the URL parameters through r.URL.Query(),
+	// which drops a malformed pair silently: a bad graph= or
+	// default-graph-uri= then reads as absent, and DELETE ?default&graph=%ZZ
+	// cleared the default graph. Refuse the request instead.
+	if _, err := url.ParseQuery(r.URL.RawQuery); err != nil {
+		x.fail(httpErrf(http.StatusBadRequest, "malformed URL query: %v", err))
+		return
+	}
 
 	var err error
 	switch rt {
