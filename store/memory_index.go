@@ -194,7 +194,11 @@ func (idx index) delete(k1, k2, k3 string) {
 }
 
 // add inserts a triple unless it is already present.
-func (x *tripleIndex) add(t term.Triple) {
+func (x *tripleIndex) add(t term.Triple) { x.addRef(t) }
+
+// addRef is add, returning the index's copy of the triple (the one already
+// there, or the new one).
+func (x *tripleIndex) addRef(t term.Triple) *term.Triple {
 	if l, isLit := t.Object.(term.Literal); isLit {
 		// A transient literal (a SPARQL string function's value) has no
 		// cached key; the index reads it on every lookup, so cache it now.
@@ -202,8 +206,8 @@ func (x *tripleIndex) add(t term.Triple) {
 	}
 	sk, pk, ok := term.TermKey(t.Subject), term.TermKey(t.Predicate), term.TermKey(t.Object)
 
-	if _, exists := x.spo.lookup(sk, pk, ok); exists {
-		return
+	if cur, exists := x.spo.lookup(sk, pk, ok); exists {
+		return cur
 	}
 
 	// One copy shared by all three indexes: a pointer slot is 8 bytes where
@@ -214,6 +218,13 @@ func (x *tripleIndex) add(t term.Triple) {
 	x.osp.insert(ok, tp)
 	x.count++
 	x.predCount[pk]++
+	return tp
+}
+
+// ref returns the index's copy of t, or nil if t is not present.
+func (x *tripleIndex) ref(t term.Triple) *term.Triple {
+	tp, _ := x.spo.lookup(term.TermKey(t.Subject), term.TermKey(t.Predicate), term.TermKey(t.Object))
+	return tp
 }
 
 // remove deletes a single triple from all three indices.

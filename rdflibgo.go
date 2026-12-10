@@ -38,6 +38,7 @@ type (
 type (
 	Store             = store.Store
 	MemoryStore       = store.MemoryStore
+	QuadStore         = store.QuadStore
 	TripleIterator    = store.TripleIterator
 	TermIterator      = store.TermIterator
 	TermPair          = store.TermPair
@@ -114,6 +115,12 @@ var DefaultGraph = store.DefaultGraph
 // IsDefaultGraph reports whether ctx addresses the default graph.
 func IsDefaultGraph(ctx Term) bool { return store.IsDefaultGraph(ctx) }
 
+// UnionGraph reads a QuadStore as the union of all its graphs.
+var UnionGraph = store.UnionGraph
+
+// IsUnionGraph reports whether ctx is UnionGraph.
+func IsUnionGraph(ctx Term) bool { return store.IsUnionGraph(ctx) }
+
 // ValidLanguageTag reports whether tag is a well-formed language tag.
 func ValidLanguageTag(tag string) bool { return term.ValidLanguageTag(tag) }
 
@@ -187,6 +194,10 @@ func SortTerms(terms []Term)                 { term.SortTerms(terms) }
 // --- Store constructors ---
 
 func NewMemoryStore() *MemoryStore { return store.NewMemoryStore() }
+
+// NewQuadStore creates an in-memory store for many named graphs that are
+// also read as their union (UnionGraph).
+func NewQuadStore() *QuadStore { return store.NewQuadStore() }
 
 // --- Namespace constructors ---
 
