@@ -45,8 +45,19 @@ func eachNodeRef(n node, yield func(*term.Triple) bool) bool {
 	if n.many == nil {
 		return true
 	}
-	for t := range n.many.values() {
-		if !yield(t) {
+	// Plain loops, as in eachNode: the iterator closure is measurable here.
+	l := n.many
+	if l.m != nil {
+		for _, t := range l.m {
+			if !yield(t) {
+				return false
+			}
+		}
+		return true
+	}
+	sl := l.s // one read: the lock may be released between yields
+	for i := range sl {
+		if !yield(sl[i].v) {
 			return false
 		}
 	}

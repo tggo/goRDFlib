@@ -1,7 +1,8 @@
-//go:build rdflib1
-
-// Reproduction of RDFLIB-1. It FAILS on purpose until the read lock is no
-// longer held across yield, so it is built only with `-tags rdflib1`.
+// Regression test for RDFLIB-1: the default (chunked) read must not hold the
+// read lock while it yields. A regression makes the nested read hang; the
+// test turns that into a failure after a timeout instead of a stuck binary.
+// A store made WithAtomicReads holds the lock on purpose and is not tested
+// here, because it would hang.
 
 package store
 

@@ -276,8 +276,9 @@ func eachNode(n node, yield func(term.Triple, error) bool) bool {
 		}
 		return true
 	}
-	for i := range l.s {
-		if !yield(*l.s[i].v, nil) {
+	sl := l.s // one read: the lock may be released between yields
+	for i := range sl {
+		if !yield(*sl[i].v, nil) {
 			return false
 		}
 	}

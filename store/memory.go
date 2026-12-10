@@ -14,11 +14,19 @@ import (
 //
 // All methods are safe for concurrent use. MemoryStore never fails on its
 // own: the only error it returns is that of a context that is already done
-// when a call starts. One lock covers every graph: writing to the store from
-// inside a loop over Triples hangs (see Store.Triples).
+// when a call starts. One lock covers every graph.
+//
+// A loop over Triples does not hold that lock while its body runs, so the
+// body may read from or write to the store; the price is that the loop is not
+// a snapshot (see Store.Triples). NewMemoryStore(WithAtomicReads()) gives the
+// snapshot back and with it the old restriction: a read or a write inside
+// the loop can deadlock.
 // Ported from: rdflib.plugins.stores.memory.Memory
 type MemoryStore struct {
 	mu sync.RWMutex
+
+	// atomic: Triples holds the read lock across the whole loop (WithAtomicReads).
+	atomic bool
 
 	// def is the default graph. It always exists, so the common case of a
 	// store used as a single graph pays for one pointer and no map lookup.
@@ -39,10 +47,12 @@ type namedGraph struct {
 	idx  *tripleIndex
 }
 
-// NewMemoryStore creates a new empty in-memory store.
+// NewMemoryStore creates a new empty in-memory store. See WithAtomicReads for
+// the one option.
 // Ported from: rdflib.plugins.stores.memory.Memory.__init__
-func NewMemoryStore() *MemoryStore {
+func NewMemoryStore(opts ...Option) *MemoryStore {
 	return &MemoryStore{
+		atomic:   newOptions(opts).atomicReads,
 		def:      newTripleIndex(),
 		named:    make(map[string]*namedGraph),
 		nsPrefix: make(map[string]term.URIRef),
@@ -160,7 +170,8 @@ func (m *MemoryStore) Remove(ctx context.Context, pattern term.TriplePattern, gr
 }
 
 // Triples returns the triples matching the pattern in the graph addressed by
-// graph.
+// graph. By default the read lock is not held while yield runs (see scan);
+// with WithAtomicReads it is held for the whole loop (see scanAtomic).
 // Ported from: rdflib.plugins.stores.memory.Memory.triples
 func (m *MemoryStore) Triples(ctx context.Context, pattern term.TriplePattern, graph term.Term) TripleIterator {
 	if err := ctx.Err(); err != nil {
@@ -170,18 +181,78 @@ func (m *MemoryStore) Triples(ctx context.Context, pattern term.TriplePattern, g
 		// Not capturing the graph keeps the closure in a smaller allocation
 		// size class: this is the hot path.
 		return func(yield func(term.Triple, error) bool) {
-			m.mu.RLock()
-			defer m.mu.RUnlock()
-			m.def.each(pattern, yield)
+			if m.atomic {
+				m.scanAtomic(true, pattern, nil, 0, 0, yield)
+				return
+			}
+			m.scan(true, pattern, nil, 0, 0, yield)
 		}
 	}
 	return func(yield func(term.Triple, error) bool) {
-		m.mu.RLock()
-		defer m.mu.RUnlock()
-		if idx := m.index(graph); idx != nil {
-			idx.each(pattern, yield)
+		if m.atomic {
+			m.scanAtomic(false, pattern, graph, 0, 0, yield)
+			return
+		}
+		m.scan(false, pattern, graph, 0, 0, yield)
+	}
+}
+
+// scan yields the matches of pattern in the default graph or in graph,
+// skipping offset and stopping after limit (limit <= 0: no limit), without
+// holding the read lock while yield runs. A nested read made by yield
+// therefore never waits behind a queued writer that waits for this read
+// (RDFLIB-1), and a writer waits for one batch, not for the consumer. The
+// pointers are the index's own copies of the triples, which no write ever
+// changes: a removal only unlinks them.
+//
+// The price is that an iteration is no longer a snapshot. A triple that no
+// write touched is yielded exactly once, like sync.Map.Range; a triple added
+// or removed meanwhile may or may not be seen. That is why smallMap never
+// edits a slice in place, and why the walks read each slice and map header
+// once.
+func (m *MemoryStore) scan(dflt bool, pattern term.TriplePattern, graph term.Term, limit, offset int, yield func(term.Triple, error) bool) {
+	var c chunker
+	c.init(&m.mu, limit, offset, yield)
+	m.mu.RLock()
+	idx := m.def
+	if !dflt {
+		if idx = m.index(graph); idx == nil {
+			m.mu.RUnlock()
+			return
 		}
 	}
+	idx.fill(pattern, &c)
+	c.finish()
+}
+
+// scanAtomic is scan for a store made WithAtomicReads: the read lock is held
+// across every yield, so the loop sees one snapshot, and a read or write made
+// from inside the loop can deadlock (RDFLIB-1).
+func (m *MemoryStore) scanAtomic(dflt bool, pattern term.TriplePattern, graph term.Term, limit, offset int, yield func(term.Triple, error) bool) {
+	m.mu.RLock()
+	defer m.mu.RUnlock()
+	idx := m.def
+	if !dflt {
+		if idx = m.index(graph); idx == nil {
+			return
+		}
+	}
+	if limit <= 0 && offset <= 0 {
+		idx.each(pattern, yield)
+		return
+	}
+	skipped, yielded := 0, 0
+	idx.each(pattern, func(t term.Triple, _ error) bool {
+		if skipped < offset {
+			skipped++
+			return true
+		}
+		if limit > 0 && yielded >= limit {
+			return false
+		}
+		yielded++
+		return yield(t, nil)
+	})
 }
 
 // Len returns the number of triples in the graph addressed by graph.
@@ -206,12 +277,16 @@ func (m *MemoryStore) Contexts(ctx context.Context, triple *term.Triple) TermIte
 	}
 	return func(yield func(term.Term, error) bool) {
 		m.mu.RLock()
-		defer m.mu.RUnlock()
+		names := make([]term.Term, 0, len(m.named))
 		for _, g := range m.named {
 			if triple != nil && !g.idx.has(*triple) {
 				continue
 			}
-			if !yield(g.name, nil) {
+			names = append(names, g.name)
+		}
+		m.mu.RUnlock()
+		for _, n := range names {
+			if !yield(n, nil) {
 				return
 			}
 		}
@@ -302,9 +377,13 @@ func (m *MemoryStore) Namespaces(ctx context.Context) NamespaceIterator {
 	}
 	return func(yield func(NamespaceBinding, error) bool) {
 		m.mu.RLock()
-		defer m.mu.RUnlock()
+		all := make([]NamespaceBinding, 0, len(m.nsPrefix))
 		for prefix, ns := range m.nsPrefix {
-			if !yield(NamespaceBinding{Prefix: prefix, Namespace: ns}, nil) {
+			all = append(all, NamespaceBinding{Prefix: prefix, Namespace: ns})
+		}
+		m.mu.RUnlock()
+		for _, b := range all {
+			if !yield(b, nil) {
 				return
 			}
 		}
@@ -320,25 +399,11 @@ func (m *MemoryStore) TriplesWithLimit(ctx context.Context, pattern term.TripleP
 		return ErrorIterator[term.Triple](err)
 	}
 	return func(yield func(term.Triple, error) bool) {
-		m.mu.RLock()
-		defer m.mu.RUnlock()
-		idx := m.index(graph)
-		if idx == nil {
+		if m.atomic {
+			m.scanAtomic(isDefaultContext(graph), pattern, graph, limit, offset, yield)
 			return
 		}
-		skipped := 0
-		yielded := 0
-		idx.each(pattern, func(t term.Triple, _ error) bool {
-			if skipped < offset {
-				skipped++
-				return true
-			}
-			if limit > 0 && yielded >= limit {
-				return false
-			}
-			yielded++
-			return yield(t, nil)
-		})
+		m.scan(isDefaultContext(graph), pattern, graph, limit, offset, yield)
 	}
 }
 

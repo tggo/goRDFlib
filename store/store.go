@@ -56,9 +56,19 @@ type Store interface {
 
 	// Triples returns an iterator over triples matching the pattern in the given context.
 	//
-	// An in-memory store holds its read lock for the whole loop, so a write
-	// to the same store from inside it, to any graph, waits for the loop and
-	// never returns. Collect what to write, then write after the loop.
+	// A loop over Triples is not guaranteed to be a snapshot. A store may
+	// let writers in while the loop runs, and the in-memory stores do by
+	// default: a triple that no write touched is yielded exactly once, a
+	// triple added or removed meanwhile may or may not be seen. In return the
+	// loop body may read from or write to the same store, to any graph.
+	// Do not rely on a write made inside the loop being, or not being, seen
+	// by the loop itself.
+	//
+	// A store made with WithAtomicReads holds its read lock for the whole
+	// loop instead and yields a snapshot. There a write from inside the loop
+	// waits for the loop and never returns, and a nested read deadlocks once
+	// any writer is queued (sync.RWMutex parks new readers behind a waiting
+	// writer). Collect what to write, then write after the loop.
 	Triples(ctx context.Context, pattern term.TriplePattern, graph term.Term) TripleIterator
 
 	// Len returns the number of triples in the given context.

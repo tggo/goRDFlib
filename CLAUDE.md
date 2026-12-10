@@ -120,8 +120,25 @@ The `store.Store` interface (13 methods) has four in-repo implementations plus o
   `Count` must answer (`TestOverlayStoreOverQuadStoreConformance`). Without union counts a badly written BGP over the union kept its
   order (every pattern over the probe limit): 6 ms -> 449 ms in the
   reporter's catalog. Guard: `TestUnionGraphPlansFromCounts`.
-- Every graph shares one lock (MemoryStore too): writing to the store
-  inside a loop over `Triples` hangs. Documented on `Store.Triples`.
+- Every graph shares one lock (MemoryStore too), but a loop over `Triples`
+  does **not** hold it while its body runs (RDFLIB-1): a read copies pointers
+  to up to 128 matches out under the lock (`chunker`, `store/memory_chunk.go`),
+  releases it, yields them, and re-locks to continue the same walk. So the
+  body may read from or write to the store, and a queued writer waits for one
+  batch, not for the consumer. The price: **a loop is not a snapshot**. A
+  triple no write touched is yielded exactly once; one added or removed
+  meanwhile may or may not be seen. That rests on three invariants: the
+  `*Triple`s are never written after insertion; `smallMap.delete` copies the
+  slice instead of swap-removing; every walk reads a slice or map header once
+  (`sl := l.s`). A new index walk must keep all three. Guards:
+  `TestMemoryStoreStableTriplesSurviveChurn` (and Quad), the repro
+  `TestMemoryStoreNestedReadWithWaitingWriter`, `TestChunkedAndAtomicReadsAgree`.
+  `store.WithAtomicReads()` (`NewMemoryStore`/`NewQuadStore`) restores the
+  per-call snapshot by holding the read lock across the loop, and with it the
+  old deadlock: a nested read behind a queued writer, or a write from the
+  loop, hangs. Documented on `Store.Triples` and on the option. Measured
+  (500k triples): writer wait p50 8-10 ms (one scan) -> ~30 us; raw store
+  scans with an empty consumer +15..35%, SPARQL benchmarks within noise.
 - `store.GraphIndexStore.GraphsWith` answers which named graphs hold a match,
   or declines past `limit`. `graphProbe.indexFor` (sparql) intersects the
   answered patterns and still looks the declined ones up per graph; a probe

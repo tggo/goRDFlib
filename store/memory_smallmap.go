@@ -75,10 +75,14 @@ func (x *smallMap[V]) delete(k string) {
 	}
 	for i := range x.s {
 		if x.s[i].k == k {
-			last := len(x.s) - 1
-			x.s[i] = x.s[last]
-			x.s[last] = smallEntry[V]{} // drop references for the GC
-			x.s = x.s[:last]
+			// Copy, never edit in place: a reader that released the store
+			// lock between chunks (RDFLIB-1) still iterates the old slice,
+			// and a swap-remove would make it skip or repeat entries that
+			// no write touched.
+			ns := make([]smallEntry[V], 0, len(x.s)-1)
+			ns = append(ns, x.s[:i]...)
+			ns = append(ns, x.s[i+1:]...)
+			x.s = ns
 			return
 		}
 	}
@@ -95,8 +99,9 @@ func (x *smallMap[V]) values() iter.Seq[V] {
 			}
 			return
 		}
-		for i := range x.s {
-			if !yield(x.s[i].v) {
+		s := x.s
+		for i := range s {
+			if !yield(s[i].v) {
 				return
 			}
 		}
@@ -117,8 +122,9 @@ func (x *smallMap[V]) all() iter.Seq2[string, V] {
 			}
 			return
 		}
-		for i := range x.s {
-			if !yield(x.s[i].k, x.s[i].v) {
+		s := x.s
+		for i := range s {
+			if !yield(s[i].k, s[i].v) {
 				return
 			}
 		}

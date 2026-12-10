@@ -47,11 +47,16 @@ func IsUnionGraph(ctx term.Term) bool {
 // Contexts reports named graphs only, and a named graph exists while it
 // holds triples. Safe for concurrent use.
 //
-// Every graph shares one lock. A loop over Triples holds the read lock, so
-// writing to any graph of the same store inside it hangs; collect first and
-// write after the loop (a MemoryStore per graph never hit this across graphs).
+// Every graph shares one lock, but a loop over Triples does not hold it while
+// its body runs, so the body may read from or write to any graph of the
+// store; the price is that the loop is not a snapshot (see Store.Triples).
+// NewQuadStore(WithAtomicReads()) gives the snapshot back and with it the old
+// restriction: a read or a write inside the loop can deadlock.
 type QuadStore struct {
 	mu sync.RWMutex
+
+	// atomic: Triples holds the read lock across the whole loop (WithAtomicReads).
+	atomic bool
 
 	// all holds every triple of every graph once. Its pointers are the
 	// identity of a triple: membership sets and held are keyed by them.
@@ -72,9 +77,11 @@ type quadGraph struct {
 	members map[*term.Triple]struct{}
 }
 
-// NewQuadStore returns an empty QuadStore.
-func NewQuadStore() *QuadStore {
+// NewQuadStore returns an empty QuadStore. See WithAtomicReads for the one
+// option.
+func NewQuadStore(opts ...Option) *QuadStore {
 	return &QuadStore{
+		atomic:   newOptions(opts).atomicReads,
 		all:      newTripleIndex(),
 		held:     make(map[*term.Triple][]*quadGraph),
 		def:      &quadGraph{members: make(map[*term.Triple]struct{})},
@@ -289,21 +296,42 @@ func (q *QuadStore) TriplesWithLimit(ctx context.Context, pattern term.TriplePat
 		return ErrorIterator[term.Triple](err)
 	}
 	return func(yield func(term.Triple, error) bool) {
-		q.mu.RLock()
-		defer q.mu.RUnlock()
-		skipped, yielded := 0, 0
-		q.scan(graph, pattern, func(tp *term.Triple) bool {
-			if skipped < offset {
-				skipped++
-				return true
-			}
-			if limit > 0 && yielded >= limit {
-				return false
-			}
-			yielded++
-			return yield(*tp, nil)
-		})
+		if q.atomic {
+			q.scanAtomic(pattern, graph, limit, offset, yield)
+			return
+		}
+		q.scanChunks(pattern, graph, limit, offset, yield)
 	}
+}
+
+// scanAtomic is scanChunks for a store made WithAtomicReads: the read lock is
+// held across every yield, so a read or write made from the loop can deadlock
+// (RDFLIB-1).
+func (q *QuadStore) scanAtomic(pattern term.TriplePattern, graph term.Term, limit, offset int, yield func(term.Triple, error) bool) {
+	q.mu.RLock()
+	defer q.mu.RUnlock()
+	skipped, yielded := 0, 0
+	q.scan(graph, pattern, func(tp *term.Triple) bool {
+		if skipped < offset {
+			skipped++
+			return true
+		}
+		if limit > 0 && yielded >= limit {
+			return false
+		}
+		yielded++
+		return yield(*tp, nil)
+	})
+}
+
+// scanChunks is MemoryStore.scan for a QuadStore: it never holds the read
+// lock while yield runs.
+func (q *QuadStore) scanChunks(pattern term.TriplePattern, graph term.Term, limit, offset int, yield func(term.Triple, error) bool) {
+	var c chunker
+	c.init(&q.mu, limit, offset, yield)
+	q.mu.RLock()
+	q.scan(graph, pattern, c.push)
+	c.finish()
 }
 
 // Count returns the number of triples matching pattern in the graph
@@ -374,21 +402,22 @@ func (q *QuadStore) Contexts(ctx context.Context, triple *term.Triple) TermItera
 	}
 	return func(yield func(term.Term, error) bool) {
 		q.mu.RLock()
-		defer q.mu.RUnlock()
+		var names []term.Term
 		if triple == nil {
+			names = make([]term.Term, 0, len(q.named))
 			for _, g := range q.named {
-				if !yield(g.name, nil) {
-					return
+				names = append(names, g.name)
+			}
+		} else if tp := q.all.ref(*triple); tp != nil {
+			for _, g := range q.held[tp] {
+				if g != q.def {
+					names = append(names, g.name)
 				}
 			}
-			return
 		}
-		tp := q.all.ref(*triple)
-		if tp == nil {
-			return
-		}
-		for _, g := range q.held[tp] {
-			if g != q.def && !yield(g.name, nil) {
+		q.mu.RUnlock()
+		for _, n := range names {
+			if !yield(n, nil) {
 				return
 			}
 		}
@@ -435,9 +464,13 @@ func (q *QuadStore) Namespaces(ctx context.Context) NamespaceIterator {
 	}
 	return func(yield func(NamespaceBinding, error) bool) {
 		q.mu.RLock()
-		defer q.mu.RUnlock()
+		all := make([]NamespaceBinding, 0, len(q.nsPrefix))
 		for prefix, ns := range q.nsPrefix {
-			if !yield(NamespaceBinding{Prefix: prefix, Namespace: ns}, nil) {
+			all = append(all, NamespaceBinding{Prefix: prefix, Namespace: ns})
+		}
+		q.mu.RUnlock()
+		for _, b := range all {
+			if !yield(b, nil) {
 				return
 			}
 		}

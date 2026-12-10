@@ -193,11 +193,18 @@ func SortTerms(terms []Term)                 { term.SortTerms(terms) }
 
 // --- Store constructors ---
 
-func NewMemoryStore() *MemoryStore { return store.NewMemoryStore() }
+func NewMemoryStore(opts ...StoreOption) *MemoryStore { return store.NewMemoryStore(opts...) }
+
+// StoreOption configures NewMemoryStore and NewQuadStore.
+type StoreOption = store.Option
+
+// WithAtomicReads makes Triples a per-call snapshot, at the price that a read
+// or write from inside the loop can deadlock. See store.WithAtomicReads.
+func WithAtomicReads() StoreOption { return store.WithAtomicReads() }
 
 // NewQuadStore creates an in-memory store for many named graphs that are
 // also read as their union (UnionGraph).
-func NewQuadStore() *QuadStore { return store.NewQuadStore() }
+func NewQuadStore(opts ...StoreOption) *QuadStore { return store.NewQuadStore(opts...) }
 
 // --- Namespace constructors ---
 

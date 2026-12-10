@@ -14,3 +14,22 @@ func TestConformance(t *testing.T) {
 		New: func(t *testing.T) store.Store { return store.NewMemoryStore() },
 	})
 }
+
+// A store that holds the read lock across the loop answers the same suite.
+func TestConformanceAtomicReads(t *testing.T) {
+	storetest.Run(t, storetest.Config{
+		New: func(t *testing.T) store.Store { return store.NewMemoryStore(store.WithAtomicReads()) },
+	})
+}
+
+func TestConformanceQuadStore(t *testing.T) {
+	storetest.Run(t, storetest.Config{
+		New: func(t *testing.T) store.Store { return store.NewQuadStore() },
+	})
+}
+
+func TestConformanceQuadStoreAtomicReads(t *testing.T) {
+	storetest.Run(t, storetest.Config{
+		New: func(t *testing.T) store.Store { return store.NewQuadStore(store.WithAtomicReads()) },
+	})
+}
