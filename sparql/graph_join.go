@@ -93,7 +93,7 @@ func estimateGraphSolutions(ec *evalCtx, gp *GraphPattern, prefixes map[string]s
 		least := -1
 		for _, pat := range patterns {
 			n, err := cs.Cardinality(ec.context(), pat, g.Identifier())
-			if err != nil {
+			if err != nil { // ErrCardinalityUnknown included: no estimate
 				return -2
 			}
 			if least < 0 || n < least {

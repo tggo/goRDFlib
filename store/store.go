@@ -2,6 +2,7 @@ package store
 
 import (
 	"context"
+	"errors"
 	"iter"
 
 	"github.com/tggo/goRDFlib/term"
@@ -54,6 +55,10 @@ type Store interface {
 	Set(ctx context.Context, triple term.Triple, graph term.Term) error
 
 	// Triples returns an iterator over triples matching the pattern in the given context.
+	//
+	// An in-memory store holds its read lock for the whole loop, so a write
+	// to the same store from inside it, to any graph, waits for the loop and
+	// never returns. Collect what to write, then write after the loop.
 	Triples(ctx context.Context, pattern term.TriplePattern, graph term.Term) TripleIterator
 
 	// Len returns the number of triples in the given context.
@@ -162,6 +167,10 @@ type GraphIndexStore interface {
 	GraphsWith(ctx context.Context, pattern term.TriplePattern, limit int) (graphs map[string]struct{}, ok bool, err error)
 }
 
+// ErrCardinalityUnknown is returned by CardinalityStore.Cardinality for a
+// pattern or graph the store cannot count without visiting the matches.
+var ErrCardinalityUnknown = errors.New("store: no cheap count for this pattern and graph")
+
 // CardinalityStore is an optional interface for stores that can report how
 // many triples match a pattern without visiting the matches, typically from
 // index sizes. The SPARQL engine uses it to plan join order; a store without
@@ -171,6 +180,11 @@ type GraphIndexStore interface {
 // Cardinality must equal the number of triples Triples yields for the same
 // pattern and context. Implement it only if its cost does not grow with the
 // number of matches; otherwise QueryableStore.Count already covers counting.
+//
+// A store that can count cheaply in some graphs only returns
+// ErrCardinalityUnknown for the others (QuadStore counts its UnionGraph, not
+// a named graph). Callers must treat it as "count another way", never as a
+// failure.
 type CardinalityStore interface {
 	Cardinality(ctx context.Context, pattern term.TriplePattern, graph term.Term) (int, error)
 }

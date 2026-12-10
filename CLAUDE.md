@@ -110,8 +110,16 @@ The `store.Store` interface (13 methods) has four in-repo implementations plus o
   each triple once. Writes to it are `ErrReadOnly`. To any other store it is
   an ordinary graph name.
 - A graph lookup takes the cheaper of its members or `all`'s matches
-  filtered by membership, so at most the graph's size. That is why it is not
-  a `CardinalityStore` (the contract forbids cost growing with matches).
+  filtered by membership, so at most the graph's size. So `Cardinality`
+  answers only for UnionGraph (index sizes) and returns
+  `store.ErrCardinalityUnknown` for any other graph (the contract forbids
+  cost growing with matches). Every caller of `Cardinality` (planner, graph
+  probe, graph join, paths `backwardFrom`) treats that as "count another
+  way". Without union counts a badly written BGP over the union kept its
+  order (every pattern over the probe limit): 6 ms -> 449 ms in the
+  reporter's catalog. Guard: `TestUnionGraphPlansFromCounts`.
+- Every graph shares one lock (MemoryStore too): writing to the store
+  inside a loop over `Triples` hangs. Documented on `Store.Triples`.
 - `store.GraphIndexStore.GraphsWith` answers which named graphs hold a match,
   or declines past `limit`. `graphProbe.indexFor` (sparql) intersects the
   answered patterns and still looks the declined ones up per graph; a probe
@@ -950,6 +958,10 @@ The `store.Store` interface (13 methods) has four in-repo implementations plus o
   streamed, so a rejected row is never copied. Toggle `offBorrowedRows`.
   A new consumer that stores a yielded row without `keepRow` corrupts
   results silently (the differential test fails in hundreds of places).
+- A consumer that keeps **every** row (`collectBGPSolutions`) sets
+  `ec.ownRows`: the last pattern then builds each row in its own map
+  (`levelRow`) instead of the working map plus `keepRow`'s copy, which wrote
+  every variable twice (-20% on `BenchmarkKeptRows`). Toggle `offOwnedRows`.
 - Built-in function arguments go into a stack on `evalCtx`
   (`sparql/arg_slots.go`, toggle `offArgSlots`); a built-in must not keep
   its argument slice. Boolean results are `boolTerm`, never `NewLiteral(bool)`.

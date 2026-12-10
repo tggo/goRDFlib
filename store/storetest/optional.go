@@ -4,6 +4,7 @@ package storetest
 // only if it implements the interface; Run detects that rather than asking.
 
 import (
+	"errors"
 	"fmt"
 	"sort"
 	"testing"
@@ -298,7 +299,11 @@ func testCardinality(t *testing.T, cfg Config) {
 		c := s.(store.CardinalityStore)
 		for _, sh := range shapes() {
 			want := count(s.Triples(t.Context(), sh.pat, nil))
-			if got, _ := c.Cardinality(t.Context(), sh.pat, nil); got != want {
+			got, err := c.Cardinality(t.Context(), sh.pat, nil)
+			if errors.Is(err, store.ErrCardinalityUnknown) {
+				continue // declining is allowed; a wrong number is not
+			}
+			if err != nil || got != want {
 				t.Errorf("%s: Cardinality = %d, Triples yielded %d", sh.name, got, want)
 			}
 		}
@@ -354,7 +359,11 @@ func testCardinality(t *testing.T, cfg Config) {
 			for _, ctx := range []term.Term{nil, Graph1, Graph2, Graph3} {
 				for _, sh := range shapes() {
 					want := count(s.Triples(t.Context(), sh.pat, ctx))
-					if got, _ := c.Cardinality(t.Context(), sh.pat, ctx); got != want {
+					got, err := c.Cardinality(t.Context(), sh.pat, ctx)
+					if errors.Is(err, store.ErrCardinalityUnknown) {
+						continue
+					}
+					if err != nil || got != want {
 						t.Errorf("%s, context %v, %s: Cardinality = %d, Triples yielded %d",
 							what, ctx, sh.name, got, want)
 					}
@@ -376,14 +385,14 @@ func testCardinality(t *testing.T, cfg Config) {
 			{Graph2, pattern(nil, nil, nil), 1},
 			{Graph3, pattern(nil, nil, nil), 0},
 		} {
-			if got, _ := c.Cardinality(t.Context(), tc.pat, tc.ctx); got != tc.want {
+			if got, err := c.Cardinality(t.Context(), tc.pat, tc.ctx); !errors.Is(err, store.ErrCardinalityUnknown) && got != tc.want {
 				t.Errorf("context %v: Cardinality = %d, want %d", tc.ctx, got, tc.want)
 			}
 		}
 
 		s.Remove(t.Context(), pattern(nil, pred(Knows), nil), Graph1)
 		checkIn(t, "after Remove in graph1")
-		if got, _ := c.Cardinality(t.Context(), pattern(nil, pred(Knows), nil), nil); got != 3 {
+		if got, err := c.Cardinality(t.Context(), pattern(nil, pred(Knows), nil), nil); !errors.Is(err, store.ErrCardinalityUnknown) && got != 3 {
 			t.Errorf("Remove in graph1 changed the default graph's count to %d, want 3", got)
 		}
 		s.Set(t.Context(), triple(Alice, Knows, Dave), Graph2)

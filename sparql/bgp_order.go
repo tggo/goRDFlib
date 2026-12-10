@@ -260,9 +260,14 @@ func probeCandidates(ec *evalCtx, g *rdflibgo.Graph, cands []bgpCandidate) {
 // probePatterns counts the triple patterns, as described at probeCandidates.
 func probePatterns(ec *evalCtx, g *rdflibgo.Graph, cands []bgpCandidate) {
 	if cs, ok := g.Store().(store.CardinalityStore); ok {
+		declined := false
 		for i := range cands {
 			if c := &cands[i]; !c.probed {
 				n, err := cs.Cardinality(ec.context(), rdflibgo.TriplePattern{Subject: c.s, Predicate: c.p, Object: c.o}, g.Identifier())
+				if errors.Is(err, store.ErrCardinalityUnknown) {
+					declined = true // probed below
+					continue
+				}
 				if err != nil {
 					ec.fail(err)
 					return
@@ -271,7 +276,9 @@ func probePatterns(ec *evalCtx, g *rdflibgo.Graph, cands []bgpCandidate) {
 				c.probed = true
 			}
 		}
-		return
+		if !declined {
+			return
+		}
 	}
 
 	order := make([]int, 0, len(cands))

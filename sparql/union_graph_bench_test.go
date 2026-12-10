@@ -65,6 +65,9 @@ func BenchmarkUnionGraph(b *testing.B) {
 		{"union-subject", `SELECT * WHERE { <http://example.org/item/5000> ?p ?o }`},
 		{"union-class", `SELECT ?s WHERE { ?s a <http://example.org/Class7> ; <http://example.org/p1> ?v }`},
 		{"graph-iri", `SELECT * WHERE { GRAPH <http://example.org/source/700> { ?s ?p ?o } }`},
+		// Written badly on purpose: every pattern matches over 64 triples
+		// of the union, so only an exact count moves ?s ?p ?o later.
+		{"union-written-badly", `SELECT ?team (COUNT(DISTINCT ?s) AS ?n) WHERE { ?s ?p ?o . ?s a <http://example.org/Class8> . ?s <http://example.org/p1> ?team } GROUP BY ?team`},
 		{"graph-var-bound", `SELECT ?g WHERE { GRAPH ?g { <http://example.org/item/5000> <http://example.org/p3> ?o } }`},
 	}
 	for _, setup := range []struct {

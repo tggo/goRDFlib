@@ -14,7 +14,8 @@ import (
 //
 // All methods are safe for concurrent use. MemoryStore never fails on its
 // own: the only error it returns is that of a context that is already done
-// when a call starts.
+// when a call starts. One lock covers every graph: writing to the store from
+// inside a loop over Triples hangs (see Store.Triples).
 // Ported from: rdflib.plugins.stores.memory.Memory
 type MemoryStore struct {
 	mu sync.RWMutex

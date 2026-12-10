@@ -1,6 +1,7 @@
 package sparql
 
 import (
+	"errors"
 	"strings"
 
 	rdflibgo "github.com/tggo/goRDFlib"
@@ -129,12 +130,15 @@ func (gp *graphProbe) excludes(ec *evalCtx, g *rdflibgo.Graph) bool {
 	cs, counts := g.Store().(store.CardinalityStore)
 	for _, pat := range patterns {
 		var found bool
+		n, err := 0, store.ErrCardinalityUnknown
 		if counts {
-			n, err := cs.Cardinality(ec.context(), pat, g.Identifier())
-			if err != nil {
-				ec.fail(err)
-				return true
-			}
+			n, err = cs.Cardinality(ec.context(), pat, g.Identifier())
+		}
+		if err != nil && !errors.Is(err, store.ErrCardinalityUnknown) {
+			ec.fail(err)
+			return true
+		}
+		if err == nil {
 			found = n > 0
 		} else {
 			// A store that cannot count answers with a lookup, a round trip

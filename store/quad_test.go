@@ -94,6 +94,15 @@ func TestQuadStoreAgreesWithMemoryStore(t *testing.T) {
 				if n, _ := q.Count(ctx, p, g); n != len(want) {
 					t.Fatalf("step %d, graph %v, pattern %v: Count %d, want %d", step, g, p, n, len(want))
 				}
+				n, err := q.Cardinality(ctx, p, g)
+				switch {
+				case !store.IsUnionGraph(g):
+					if !errors.Is(err, store.ErrCardinalityUnknown) {
+						t.Fatalf("step %d, graph %v: Cardinality answered (%d, %v), want ErrCardinalityUnknown", step, g, n, err)
+					}
+				case err != nil || n != len(want):
+					t.Fatalf("step %d, pattern %v: union Cardinality (%d, %v), want %d", step, p, n, err, len(want))
+				}
 				if ok, _ := q.Exists(ctx, p, g); ok != (len(want) > 0) {
 					t.Fatalf("step %d: Exists %v with %d matches", step, ok, len(want))
 				}

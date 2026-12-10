@@ -2,6 +2,7 @@ package paths
 
 import (
 	"context"
+	"errors"
 	"slices"
 	"strings"
 
@@ -182,11 +183,17 @@ func (p *SequencePath) backwardFrom(st *stopper, g *graph.Graph, obj term.Term) 
 		return true
 	}
 	fwd, err := cs.Cardinality(st.ctx, term.TriplePattern{Predicate: &first.URI}, g.Identifier())
+	if errors.Is(err, store.ErrCardinalityUnknown) {
+		return true
+	}
 	if err != nil {
 		st.fail(err)
 		return true
 	}
 	bwd, err := cs.Cardinality(st.ctx, term.TriplePattern{Predicate: &last.URI, Object: obj}, g.Identifier())
+	if errors.Is(err, store.ErrCardinalityUnknown) {
+		return true
+	}
 	if err != nil {
 		st.fail(err)
 		return true

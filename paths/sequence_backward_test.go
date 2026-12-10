@@ -169,3 +169,34 @@ func TestSequenceWithBoundObjectReportsACardinalityError(t *testing.T) {
 		t.Fatalf("got error %v, want the store's", got)
 	}
 }
+
+// decliningCardinalityStore declines every count, as QuadStore does for a
+// named graph.
+type decliningCardinalityStore struct {
+	*store.MemoryStore
+}
+
+func (decliningCardinalityStore) Cardinality(context.Context, term.TriplePattern, term.Term) (int, error) {
+	return 0, store.ErrCardinalityUnknown
+}
+
+// A declined count is no error: the sequence walks back and finds the pair.
+func TestSequenceWithBoundObjectWhenCountDeclined(t *testing.T) {
+	ctx := t.Context()
+	g := graph.NewGraph(graph.WithStore(&decliningCardinalityStore{store.NewMemoryStore()}))
+	u := func(s string) term.URIRef { return term.NewURIRefUnsafe("urn:" + s) }
+	g.Add(ctx, u("y"), u("a"), u("m"))
+	g.Add(ctx, u("m"), u("b"), u("z"))
+	n := 0
+	for pair, err := range Sequence(AsPath(u("a")), AsPath(u("b"))).Eval(ctx, g, nil, u("z")) {
+		if err != nil {
+			t.Fatalf("declined count reported as %v", err)
+		}
+		if pair.First == term.Term(u("y")) {
+			n++
+		}
+	}
+	if n != 1 {
+		t.Fatalf("got %d pairs from urn:y, want 1", n)
+	}
+}

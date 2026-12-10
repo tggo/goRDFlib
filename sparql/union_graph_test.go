@@ -199,3 +199,38 @@ func TestGraphIndexKeepsEveryAnswer(t *testing.T) {
 		t.Fatalf("the graph index answered %d probe patterns and declined %d", indexed, declined)
 	}
 }
+
+// In UnionGraph a QuadStore counts from its indexes, so a badly written BGP
+// is reordered even when every pattern matches more triples than the probes
+// limit; in a named graph it declines and the planner probes (issue #97:
+// 6 ms -> 449 ms with the written order kept).
+func TestUnionGraphPlansFromCounts(t *testing.T) {
+	ctx := t.Context()
+	qs := store.NewQuadStore()
+	ex := func(s string) term.URIRef { return term.NewURIRefUnsafe("http://example.org/" + s) }
+	rdfType := term.NewURIRefUnsafe("http://www.w3.org/1999/02/22-rdf-syntax-ns#type")
+	for gi := range 200 {
+		g := graph.NewGraph(graph.WithStore(qs), graph.WithIdentifier(ex(fmt.Sprintf("g%d", gi))))
+		for i := range 10 {
+			s := ex(fmt.Sprintf("s%d", gi*10+i))
+			if i < 7 {
+				g.Add(ctx, s, rdfType, ex("Group")) // 1400 in the union, over bgpProbeLimit
+			}
+			g.Add(ctx, s, ex("ownedBy"), ex(fmt.Sprintf("team%d", i))) // 2000
+			g.Add(ctx, s, ex("label"), term.NewLiteral(fmt.Sprintf("s%d", i)))
+		}
+	}
+	written := []Triple{
+		{Subject: "?s", Predicate: "?p", Object: "?o"},
+		{Subject: "?s", Predicate: "<http://example.org/ownedBy>", Object: "?t"},
+		{Subject: "?s", Predicate: "<http://www.w3.org/1999/02/22-rdf-syntax-ns#type>", Object: "<http://example.org/Group>"},
+	}
+	union := graph.NewGraph(graph.WithStore(qs), graph.WithIdentifier(store.UnionGraph))
+	if got := orderBGP(nil, union, written, map[string]term.Term{}, nil); got[0] != written[2] {
+		t.Fatalf("union: first pattern %v, want the class pattern", got[0])
+	}
+	named := graph.NewGraph(graph.WithStore(qs), graph.WithIdentifier(ex("g3")))
+	if got := orderBGP(nil, named, written, map[string]term.Term{}, nil); got[0] != written[2] {
+		t.Fatalf("named graph: first pattern %v, want the class pattern", got[0])
+	}
+}

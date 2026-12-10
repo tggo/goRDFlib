@@ -37,14 +37,19 @@ func IsUnionGraph(ctx term.Term) bool {
 // triples, filtered by the pattern, or the index's matches for the pattern,
 // filtered by membership. Its cost is therefore at most the size of the
 // graph, which is what makes it fit many small graphs and fit a few large
-// ones worse than a MemoryStore. For the same reason QuadStore does not
-// implement CardinalityStore (a count in a graph is not free); it does
-// implement QueryableStore.
+// ones worse than a MemoryStore. For the same reason Cardinality answers
+// only for UnionGraph, from index sizes, and returns ErrCardinalityUnknown
+// for any other graph (a count in a graph is not free); Count answers for
+// every graph.
 //
 // Otherwise it follows the Store conventions exactly like MemoryStore: nil
 // and DefaultGraph address the default graph, a blank node names a graph,
 // Contexts reports named graphs only, and a named graph exists while it
 // holds triples. Safe for concurrent use.
+//
+// Every graph shares one lock. A loop over Triples holds the read lock, so
+// writing to any graph of the same store inside it hangs; collect first and
+// write after the loop (a MemoryStore per graph never hit this across graphs).
 type QuadStore struct {
 	mu sync.RWMutex
 
@@ -323,6 +328,22 @@ func (q *QuadStore) Count(ctx context.Context, pattern term.TriplePattern, graph
 	n := 0
 	q.each(g, pattern, func(*term.Triple) bool { n++; return true })
 	return n, nil
+}
+
+// Cardinality implements CardinalityStore for UnionGraph, whose counts are
+// index sizes. Any other graph is ErrCardinalityUnknown: the SPARQL planner
+// then probes it (issue #97: with every pattern of the union over the probe
+// limit, a planner without counts kept a badly written order).
+func (q *QuadStore) Cardinality(ctx context.Context, pattern term.TriplePattern, graph term.Term) (int, error) {
+	if err := ctx.Err(); err != nil {
+		return 0, err
+	}
+	if !IsUnionGraph(graph) {
+		return 0, ErrCardinalityUnknown
+	}
+	q.mu.RLock()
+	defer q.mu.RUnlock()
+	return q.all.cardinality(pattern), nil
 }
 
 // Exists reports whether a triple matching pattern is in the graph addressed
