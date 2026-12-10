@@ -5,6 +5,7 @@ import (
 	"errors"
 	"fmt"
 	"slices"
+	"time"
 
 	rdflibgo "github.com/tggo/goRDFlib"
 	"github.com/tggo/goRDFlib/paths"
@@ -80,6 +81,62 @@ type evalCtx struct {
 	// probeSteps counts the traversal steps the BGP planner's property-path
 	// probes have taken in this evaluation (probeAllowance).
 	probeSteps int
+	// start is the evaluation's start time as NOW() reports it, fixed by the
+	// first evalQuery (startTime, adoptStartTime).
+	start string
+	// bnodes are the blank nodes BNODE(label) made for the solution being
+	// evaluated (nextSolution, bnodeFor).
+	bnodes map[string]rdflibgo.BNode
+}
+
+// nextSolution starts a new solution for BNODE: a label names one blank node
+// within a solution and a different one in every other (SPARQL 1.1 §17.4.2.9).
+// Call it before the expressions of each row are evaluated.
+func (e *evalCtx) nextSolution() {
+	if e != nil && e.bnodes != nil {
+		clear(e.bnodes)
+	}
+}
+
+// bnodeFor is BNODE(label): the blank node the current solution has for label.
+// Without an evaluation, or with offBNodeScope, the node is named by the label
+// alone, so every solution shares it.
+func (e *evalCtx) bnodeFor(label string) rdflibgo.BNode {
+	if e == nil || offBNodeScope {
+		return rdflibgo.NewBNode("bnode_" + label)
+	}
+	if b, ok := e.bnodes[label]; ok {
+		return b
+	}
+	if e.bnodes == nil {
+		e.bnodes = make(map[string]rdflibgo.BNode)
+	}
+	b := rdflibgo.NewBNode("")
+	e.bnodes[label] = b
+	return b
+}
+
+// startClock is the clock NOW() starts from; tests replace it.
+var startClock = time.Now
+
+// startTime returns the evaluation's start time, taking it on first use. A nil
+// evalCtx, which only tests use, has no evaluation to share it with.
+func (e *evalCtx) startTime() string {
+	if e == nil {
+		return startClock().UTC().Format("2006-01-02T15:04:05Z")
+	}
+	if e.start == "" {
+		e.start = startClock().UTC().Format("2006-01-02T15:04:05Z")
+	}
+	return e.start
+}
+
+// adoptStartTime makes ts the evaluation's start time unless it has one: a
+// caller that presets the time on the query fixes it for the sub-SELECTs too.
+func (e *evalCtx) adoptStartTime(ts string) {
+	if e != nil && e.start == "" {
+		e.start = ts
+	}
 }
 
 func newEvalCtx(ctx context.Context) *evalCtx {

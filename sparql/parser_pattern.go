@@ -626,7 +626,10 @@ func (p *sparqlParser) parseValues() (*ValuesPattern, error) {
 	var values [][]rdflibgo.Term
 	for {
 		p.skipWS()
-		if p.pos >= len(p.input) || p.input[p.pos] == '}' {
+		if p.pos >= len(p.input) {
+			return nil, p.errorf("unterminated VALUES: expected '}'")
+		}
+		if p.input[p.pos] == '}' {
 			p.pos++
 			break
 		}
@@ -635,7 +638,10 @@ func (p *sparqlParser) parseValues() (*ValuesPattern, error) {
 			var row []rdflibgo.Term
 			for {
 				p.skipWS()
-				if p.pos >= len(p.input) || p.input[p.pos] == ')' {
+				if p.pos >= len(p.input) {
+					return nil, p.errorf("unterminated VALUES row: expected ')'")
+				}
+				if p.input[p.pos] == ')' {
 					p.pos++
 					break
 				}

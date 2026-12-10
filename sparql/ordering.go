@@ -53,28 +53,7 @@ func compareTermValues(a, b rdflibgo.Term) int {
 		if c, ok := compareShortNumbers(la, lb); ok {
 			return c
 		}
-		na, okNA := numericOf(la)
-		nb, okNB := numericOf(lb)
-		if okNA && okNB {
-			if math.IsNaN(na.f) || math.IsNaN(nb.f) {
-				return strings.Compare(a.N3(), b.N3())
-			}
-			// Exact for integers and decimals, so ORDER BY, MIN and MAX agree
-			// with = and < on values float64 cannot tell apart.
-			return compareNumbers(na, nb)
-		}
-		// Date/dateTime comparison
-		if isDateDatatype(la.Datatype()) && isDateDatatype(lb.Datatype()) {
-			if ta, tb, ok := parseDatePair(la, lb); ok {
-				if ta.Before(tb) {
-					return -1
-				}
-				if ta.After(tb) {
-					return 1
-				}
-				return 0
-			}
-		}
+		return compareLiteralValues(la, lb)
 	}
 
 	// URIs: compare by value, not N3 (to avoid angle bracket interference)
@@ -98,6 +77,75 @@ func compareTermValues(a, b rdflibgo.Term) int {
 	}
 
 	return strings.Compare(a.N3(), b.N3())
+}
+
+// Literal classes of the total order below. Comparing numbers by value and
+// everything else by N3 text made the order a cycle (5 < "10"^^xsd:double <
+// "9" < 5), so MIN and MAX depended on the order of their input and a sort
+// could leave equal items apart. A literal is in exactly one class, and a class
+// is ordered within itself only.
+const (
+	classOther    = iota // by N3 text: strings, language strings, ill-typed and unknown datatypes
+	classNumeric         // by value
+	classTemporal        // by instant
+)
+
+// compareLiteralValues is the order of two literals in compareTermValues: first
+// their class (other < numeric < temporal), then by value inside it. Within
+// the numeric class NaN is below every number; within the temporal class
+// xsd:date, xsd:dateTime and xsd:time of one instant are equal.
+func compareLiteralValues(la, lb rdflibgo.Literal) int {
+	na, okNA := numericOf(la)
+	nb, okNB := numericOf(lb)
+	if okNA && okNB {
+		aNaN, bNaN := math.IsNaN(na.f), math.IsNaN(nb.f)
+		switch {
+		case aNaN && bNaN:
+			return strings.Compare(la.N3(), lb.N3())
+		case aNaN:
+			return -1
+		case bNaN:
+			return 1
+		}
+		// Exact for integers and decimals, so ORDER BY, MIN and MAX agree
+		// with = and < on values float64 cannot tell apart.
+		return compareNumbers(na, nb)
+	}
+	ta, okTA := temporalValue(la)
+	tb, okTB := temporalValue(lb)
+	if okTA && okTB {
+		switch {
+		case ta.Before(tb):
+			return -1
+		case ta.After(tb):
+			return 1
+		}
+		return 0
+	}
+	ca, cb := classOther, classOther
+	if okNA {
+		ca = classNumeric
+	} else if okTA {
+		ca = classTemporal
+	}
+	if okNB {
+		cb = classNumeric
+	} else if okTB {
+		cb = classTemporal
+	}
+	if ca != cb {
+		return ca - cb
+	}
+	return strings.Compare(la.N3(), lb.N3())
+}
+
+// temporalValue is the instant of a well-formed xsd:dateTime, xsd:date or
+// xsd:time literal.
+func temporalValue(l rdflibgo.Literal) (time.Time, bool) {
+	if !isDateDatatype(l.Datatype()) {
+		return time.Time{}, false
+	}
+	return parseDateTime(l.Lexical(), l.Datatype())
 }
 
 func isDateDatatype(dt rdflibgo.URIRef) bool {

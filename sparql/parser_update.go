@@ -237,20 +237,31 @@ func (p *sparqlParser) parseDeleteWhere() (*DeleteWhereOp, error) {
 	if err != nil {
 		return nil, err
 	}
-	// BNodes not allowed in DELETE WHERE
+	if err := p.rejectBlankInDeleteWhere(quads); err != nil {
+		return nil, err
+	}
+	return &DeleteWhereOp{Quads: quads}, nil
+}
+
+// rejectBlankInDeleteWhere: blank nodes are not allowed in DELETE WHERE, with
+// or without WITH (§19.8 note 8).
+func (p *sparqlParser) rejectBlankInDeleteWhere(quads []QuadPattern) error {
 	for _, qp := range quads {
 		for _, t := range qp.Triples {
 			if isTemplateBlank(t.Subject) || isTemplateBlank(t.Object) {
-				return nil, p.errorf("blank node not allowed in DELETE WHERE")
+				return p.errorf("blank node not allowed in DELETE WHERE")
 			}
 		}
 	}
-	return &DeleteWhereOp{Quads: quads}, nil
+	return nil
 }
 
 func (p *sparqlParser) parseDeleteWhereWith(graphIRI string) (*DeleteWhereOp, error) {
 	quads, err := p.parseQuadPattern()
 	if err != nil {
+		return nil, err
+	}
+	if err := p.rejectBlankInDeleteWhere(quads); err != nil {
 		return nil, err
 	}
 	// Apply WITH graph to default-graph quads
@@ -260,6 +271,39 @@ func (p *sparqlParser) parseDeleteWhereWith(graphIRI string) (*DeleteWhereOp, er
 		}
 	}
 	return &DeleteWhereOp{Quads: quads}, nil
+}
+
+// checkDataTriples applies the rules of INSERT DATA and DELETE DATA to the
+// triples of one block, inside GRAPH or not: no variable, not even inside a
+// triple term; no blank node in DELETE DATA (§19.8 notes 8 and 9), and a
+// triple term's subject is an IRI (SPARQL 1.2 rule [123]). Internal variables
+// of [ ] and ( ) must already be blank node labels.
+func (p *sparqlParser) checkDataTriples(triples []Triple, isDelete bool) error {
+	which := map[bool]string{true: "DELETE", false: "INSERT"}[isDelete]
+	for _, t := range triples {
+		for _, term := range [3]string{t.Subject, t.Predicate, t.Object} {
+			if strings.HasPrefix(term, "?") || strings.HasPrefix(term, "$") {
+				return p.errorf("variable not allowed in %s DATA", which)
+			}
+			if strings.HasPrefix(term, "<<( ") {
+				vars := map[string]bool{}
+				collectTripleTermVars(term, vars)
+				if len(vars) > 0 {
+					return p.errorf("variable not allowed in %s DATA", which)
+				}
+			}
+		}
+		if isDelete && (isTemplateBlank(t.Subject) || isTemplateBlank(t.Object)) {
+			return p.errorf("blank node not allowed in DELETE DATA")
+		}
+		if err := validateTripleTermData(t.Subject); err != nil {
+			return err
+		}
+		if err := validateTripleTermData(t.Object); err != nil {
+			return err
+		}
+	}
+	return nil
 }
 
 // parseQuadData parses { triple . GRAPH <g> { triple } } for INSERT DATA / DELETE DATA.
@@ -330,15 +374,11 @@ func (p *sparqlParser) parseQuadData(isDelete bool) ([]QuadPattern, error) {
 			if !p.expect('}') {
 				return nil, p.errorf("expected '}' after GRAPH triples")
 			}
-			for _, t := range triples {
-				if isDelete {
-					if strings.HasPrefix(t.Subject, "_:") || strings.HasPrefix(t.Object, "_:") {
-						return nil, p.errorf("blank node not allowed in DELETE DATA")
-					}
-				}
-				if strings.HasPrefix(t.Subject, "?") || strings.HasPrefix(t.Predicate, "?") || strings.HasPrefix(t.Object, "?") {
-					return nil, p.errorf("variable not allowed in %s DATA", map[bool]string{true: "DELETE", false: "INSERT"}[isDelete])
-				}
+			// The same rules as outside GRAPH: [ ... ] is a blank node here
+			// too, and a triple term is data.
+			convertInternalVarsToBnodes(triples)
+			if err := p.checkDataTriples(triples, isDelete); err != nil {
+				return nil, err
 			}
 			quads = append(quads, QuadPattern{Graph: graphIRI, Triples: triples})
 			continue
@@ -355,22 +395,8 @@ func (p *sparqlParser) parseQuadData(isDelete bool) ([]QuadPattern, error) {
 		}
 		// Convert internal reifier/bnode variables to fresh blank node labels in DATA context
 		convertInternalVarsToBnodes(triples)
-		for _, t := range triples {
-			if isDelete {
-				if strings.HasPrefix(t.Subject, "_:") || strings.HasPrefix(t.Object, "_:") {
-					return nil, p.errorf("blank node not allowed in DELETE DATA")
-				}
-			}
-			if strings.HasPrefix(t.Subject, "?") || strings.HasPrefix(t.Predicate, "?") || strings.HasPrefix(t.Object, "?") {
-				return nil, p.errorf("variable not allowed in %s DATA", map[bool]string{true: "DELETE", false: "INSERT"}[isDelete])
-			}
-			// SPARQL 1.2 rule [123]: TripleTermDataSubject must be IRI only
-			if err := validateTripleTermData(t.Subject); err != nil {
-				return nil, err
-			}
-			if err := validateTripleTermData(t.Object); err != nil {
-				return nil, err
-			}
+		if err := p.checkDataTriples(triples, isDelete); err != nil {
+			return nil, err
 		}
 		defaultTriples = append(defaultTriples, triples...)
 	}

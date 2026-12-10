@@ -43,6 +43,9 @@ var (
 	// offOwnedRows builds kept BGP rows in the working map and copies them
 	// (levelRow).
 	offOwnedRows bool
+	// offBNodeScope makes BNODE(label) name one blank node for the whole
+	// query, as it did before a label was scoped to a solution.
+	offBNodeScope bool
 )
 
 // ownedRowHook, when set, is called for every BGP row built in its own map

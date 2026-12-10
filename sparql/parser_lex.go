@@ -59,7 +59,7 @@ func (p *sparqlParser) readTermOrVar() string {
 			return ""
 		}
 		if err := validateLangDir(s); err != nil {
-			p.tripleTermError = err
+			p.tripleTermError = p.errorf("%s", err)
 			return ""
 		}
 		return s
@@ -182,9 +182,7 @@ afterString:
 	// Check for @lang or ^^type
 	if p.pos < len(p.input) && p.input[p.pos] == '@' {
 		p.pos++
-		for p.pos < len(p.input) && (p.input[p.pos] >= 'a' && p.input[p.pos] <= 'z' || p.input[p.pos] >= 'A' && p.input[p.pos] <= 'Z' || p.input[p.pos] == '-') {
-			p.pos++
-		}
+		p.scanLangTag()
 	} else if p.pos+1 < len(p.input) && p.input[p.pos] == '^' && p.input[p.pos+1] == '^' {
 		p.pos += 2
 		if p.pos < len(p.input) && p.input[p.pos] == '<' {
@@ -417,7 +415,10 @@ func (p *sparqlParser) parseCollectionTriples() (string, []Triple, error) {
 
 	for {
 		p.skipWS()
-		if p.pos >= len(p.input) || p.input[p.pos] == ')' {
+		if p.pos >= len(p.input) {
+			return "", nil, p.errorf("unterminated collection: expected ')'")
+		}
+		if p.input[p.pos] == ')' {
 			p.pos++
 			break
 		}
@@ -442,6 +443,16 @@ func (p *sparqlParser) parseCollectionTriples() (string, []Triple, error) {
 				return "", nil, err
 			}
 			elem = bn
+			triples = append(triples, extraTriples...)
+		} else if p.pos < len(p.input) && p.input[p.pos] == '(' {
+			// A nested collection is an element like any other, and its
+			// rdf:first/rdf:rest triples belong to the pattern (grammar [102]
+			// CollectionPath: GraphNodePath may itself be a collection).
+			head, extraTriples, err := p.parseCollectionTriples()
+			if err != nil {
+				return "", nil, err
+			}
+			elem = head
 			triples = append(triples, extraTriples...)
 		} else {
 			before := p.pos
@@ -712,4 +723,32 @@ func numericDotContinues(input string, dot int) bool {
 		i++
 	}
 	return i < len(input) && input[i] >= '0' && input[i] <= '9'
+}
+
+// scanLangTag consumes the rest of a LANG_DIR token after '@' (SPARQL 1.2
+// grammar): [a-zA-Z]+ ('-' [a-zA-Z0-9]+)* ('--' [a-zA-Z]+)?. A subtag may hold
+// digits ("es-419"); "--" starts the base direction, which is letters only.
+func (p *sparqlParser) scanLangTag() {
+	alpha := func(c byte) bool { return c >= 'a' && c <= 'z' || c >= 'A' && c <= 'Z' }
+	alnum := func(c byte) bool { return alpha(c) || c >= '0' && c <= '9' }
+	in := p.input
+	for p.pos < len(in) && alpha(in[p.pos]) {
+		p.pos++
+	}
+	for p.pos+1 < len(in) && in[p.pos] == '-' {
+		if in[p.pos+1] == '-' {
+			p.pos += 2
+			for p.pos < len(in) && alpha(in[p.pos]) {
+				p.pos++
+			}
+			return
+		}
+		if !alnum(in[p.pos+1]) {
+			return
+		}
+		p.pos++
+		for p.pos < len(in) && alnum(in[p.pos]) {
+			p.pos++
+		}
+	}
 }

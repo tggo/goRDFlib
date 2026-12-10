@@ -130,7 +130,7 @@ func evalFuncWithGraph(ec *evalCtx, name string, args []Expr, bindings map[strin
 		if !ok {
 			return nil // §17.4.2.9: BNODE takes a simple literal or xsd:string
 		}
-		return rdflibgo.NewBNode("bnode_" + key)
+		return ec.bnodeFor(key)
 	case "XSD:BOOLEAN", "XSD:INTEGER", "XSD:FLOAT", "XSD:DOUBLE", "XSD:DECIMAL", "XSD:STRING", "XSD:DATETIME":
 		if len(vals) == 1 {
 			return castXSD(name, vals[0])
@@ -200,6 +200,9 @@ func termString(t rdflibgo.Term) string {
 func stringResult(s string, source rdflibgo.Term) rdflibgo.Literal {
 	if l, ok := source.(rdflibgo.Literal); ok {
 		if lang := l.Language(); lang != "" {
+			if dir := l.Dir(); dir != "" {
+				return newStringLiteral(s, rdflibgo.WithLang(lang), rdflibgo.WithDir(dir))
+			}
 			return newStringLiteral(s, rdflibgo.WithLang(lang))
 		}
 		if dt := l.Datatype(); dt != rdflibgo.XSDString {
@@ -244,9 +247,10 @@ func strArgCompatible(a, b rdflibgo.Term) bool {
 	}
 	aLang := la.Language()
 	bLang := lb.Language()
-	// If second arg has a language, first must have the same language
+	// If second arg has a language, first must have the same language and
+	// the same base direction (SPARQL 1.2 §17.4.3.1.1)
 	if bLang != "" {
-		return strings.EqualFold(aLang, bLang)
+		return strings.EqualFold(aLang, bLang) && la.Dir() == lb.Dir()
 	}
 	// Second arg is simple — compatible with anything
 	return true
@@ -297,11 +301,12 @@ func extractDatePart(dt, part string) (string, bool) {
 	case "minutes":
 		return strconv.Itoa(t.Minute()), true
 	case "seconds":
-		sec := float64(t.Second()) + float64(t.Nanosecond())/1e9
 		if t.Nanosecond() == 0 {
 			return fmt.Sprintf("%d", t.Second()), true
 		}
-		return fmt.Sprintf("%g", sec), true
+		// Digits, not %g: "1e-05" is no xsd:decimal lexical form.
+		frac := strings.TrimRight(fmt.Sprintf("%09d", t.Nanosecond()), "0")
+		return fmt.Sprintf("%d.%s", t.Second(), frac), true
 	}
 	return "", false
 }
@@ -315,16 +320,19 @@ func extractTimezone(dt string) (string, bool) {
 	if offset == 0 {
 		return "PT0S", true
 	}
+	// The sign belongs to the whole duration: -00:30 is "-PT30M", not "PT0H-30M".
+	sign := ""
+	if offset < 0 {
+		sign = "-"
+		offset = -offset
+	}
 	hours := offset / 3600
 	minutes := (offset % 3600) / 60
-	sign := ""
-	if hours < 0 {
-		sign = "-"
-		hours = -hours
-		minutes = -minutes
-	}
-	if minutes == 0 {
+	switch {
+	case minutes == 0:
 		return fmt.Sprintf("%sPT%dH", sign, hours), true
+	case hours == 0:
+		return fmt.Sprintf("%sPT%dM", sign, minutes), true
 	}
 	return fmt.Sprintf("%sPT%dH%dM", sign, hours, minutes), true
 }

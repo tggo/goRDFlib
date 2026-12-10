@@ -209,7 +209,9 @@ func fnStrLang(a []rdflibgo.Term, _ map[string]string) rdflibgo.Term {
 		return nil
 	}
 	lang, ok := simpleString(a[1])
-	if !ok || lang == "" {
+	// An invalid tag is an error (§17.4.2.11, RFC 5646): WithLang would drop
+	// it and the result would be a plain string.
+	if !ok || !rdflibgo.ValidLanguageTag(lang) {
 		return nil
 	}
 	return rdflibgo.NewLiteral(lex, rdflibgo.WithLang(lang))
@@ -221,7 +223,9 @@ func fnStrLangDir(a []rdflibgo.Term, _ map[string]string) rdflibgo.Term {
 		return nil
 	}
 	lang, ok := simpleString(a[1])
-	if !ok || lang == "" { // RDF 1.2: a base direction requires a language tag
+	// RDF 1.2: a base direction requires a language tag, and an invalid one
+	// is an error, not a plain string.
+	if !ok || !rdflibgo.ValidLanguageTag(lang) {
 		return nil
 	}
 	dir, ok := simpleString(a[2])

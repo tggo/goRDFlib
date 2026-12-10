@@ -102,7 +102,8 @@ func (p *sparqlParser) parseConstruct(q *ParsedQuery) error {
 			}
 			return head, nil
 		}
-		return p.readTermOrVar(), nil
+		t := p.readTermOrVar()
+		return t, p.tripleTermError
 	}
 
 	for {
@@ -124,6 +125,9 @@ func (p *sparqlParser) parseConstruct(q *ParsedQuery) error {
 		}
 		p.skipWS()
 		pred := p.readTermOrVar()
+		if p.tripleTermError != nil {
+			return p.tripleTermError
+		}
 		p.skipWS()
 		// Object list (,) and predicate-object list (;)
 		for {
@@ -152,6 +156,9 @@ func (p *sparqlParser) parseConstruct(q *ParsedQuery) error {
 				break
 			}
 			pred = p.readTermOrVar()
+			if p.tripleTermError != nil {
+				return p.tripleTermError
+			}
 			p.skipWS()
 			for {
 				obj, err := readConstructTerm()

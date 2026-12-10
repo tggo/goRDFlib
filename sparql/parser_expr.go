@@ -1,10 +1,12 @@
 package sparql
 
 import (
+	"errors"
 	"fmt"
 	"strings"
 
 	rdflibgo "github.com/tggo/goRDFlib"
+	iri_ "github.com/tggo/goRDFlib/internal/iri"
 )
 
 // parseExpr parses a SPARQL Expression ([110]). A bracketed one is a
@@ -21,10 +23,17 @@ func (p *sparqlParser) parseExpr() (Expr, error) {
 // [69] Filter). Anything else is an error: FILTER ?x, FILTER 1, FILTER A00000,
 // and also FILTER !bound(?x), because ! starts a UnaryExpression, which is
 // reached only through brackets. Write FILTER (!bound(?x)).
+// errBareWord marks a name that is no variable, literal, IRI or built-in call.
+var errBareWord = errors.New("not a variable, literal, IRI or built-in call")
+
 func (p *sparqlParser) parseConstraint() (Expr, error) {
 	p.skipWS()
 	start := p.pos
 	e, err := p.parseUnaryExpr()
+	if errors.Is(err, errBareWord) && p.input[start] != '(' {
+		// FILTER A00000: report the constraint rule rather than the word.
+		return nil, fmt.Errorf("sparql parse error at pos %d: a constraint is ( expression ), a built-in call or a function call, got %q (write it in brackets)", start, strings.TrimSpace(p.input[start:min(p.pos, start+20)]))
+	}
 	if err != nil {
 		return nil, err
 	}
@@ -280,7 +289,9 @@ func (p *sparqlParser) parsePrimaryExpr() (Expr, error) {
 			return nil, err
 		}
 		p.skipWS()
-		p.expect(')')
+		if !p.expect(')') {
+			return nil, p.errorf("expected ')' to close the parenthesised expression")
+		}
 		return expr, nil
 	}
 
@@ -374,6 +385,12 @@ func (p *sparqlParser) parsePrimaryExpr() (Expr, error) {
 			if err != nil {
 				return nil, err
 			}
+			// A relative function IRI is resolved against BASE like any
+			// other IRIREF (grammar [136] iri, §4.1.1.1), before the name
+			// is matched against the xsd casts and the registry.
+			if p.base != "" && !iri_.IsAbsolute(iri) {
+				iri = iri_.Resolve(p.base, iri)
+			}
 			return &FuncExpr{Name: strings.ToUpper(iri), IRI: iri, Args: args}, nil
 		}
 		p.pos = savedIRI
@@ -445,7 +462,12 @@ func (p *sparqlParser) parsePrimaryExpr() (Expr, error) {
 		return &FuncExpr{Name: upperName, IRI: fullIRI, Args: args}, nil
 	}
 
-	// It's a prefixed name used as a value
+	// It's a prefixed name used as a value. A bare word is neither that nor a
+	// built-in call (those were handled above): grammar [121] PrimaryExpression
+	// has no such production, so FILTER(notavar) is a syntax error.
+	if !strings.Contains(name, ":") {
+		return nil, fmt.Errorf("sparql parse error at pos %d: unexpected %q in expression: %w", p.pos, name, errBareWord)
+	}
 	resolved := p.resolveTermValue(name)
 	if u, ok := resolved.(rdflibgo.URIRef); ok {
 		return &IRIExpr{Value: u.Value()}, nil
@@ -466,7 +488,7 @@ func (p *sparqlParser) parseFuncArgs() ([]Expr, error) {
 		}
 		if len(args) > 0 {
 			if !p.expect(',') {
-				p.skipWS()
+				return nil, p.errorf("expected ',' or ')' in function arguments")
 			}
 		}
 		before := p.pos

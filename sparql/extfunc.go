@@ -230,6 +230,11 @@ func evalExtensionFunc(ec *evalCtx, e *FuncExpr, bindings map[string]rdflibgo.Te
 	var err error
 	if fn != nil {
 		result, err = fn(ec.context(), args)
+		// A function that cancelled the context, or gave up because it was
+		// done, ends the query now. Left to the periodic poll, a query of
+		// fewer than cancelCheckInterval rows returned a result and no error
+		// (ContextFunction: "the query then reports the cancellation").
+		ec.poll()
 	} else {
 		result, err = e.Fn(args)
 	}

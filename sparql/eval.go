@@ -8,7 +8,6 @@ import (
 	"slices"
 	"strconv"
 	"strings"
-	"time"
 
 	rdflibgo "github.com/tggo/goRDFlib"
 	"github.com/tggo/goRDFlib/graph"
@@ -46,9 +45,14 @@ func evalQuery(ec *evalCtx, g *rdflibgo.Graph, q *ParsedQuery, initBindings map[
 	if q.BaseURI != "" {
 		q.Prefixes[baseURIKey] = q.BaseURI
 	}
-	// Set query start time so NOW() returns a stable value per SPARQL spec.
-	if _, ok := q.Prefixes[queryStartTimeKey]; !ok {
-		q.Prefixes[queryStartTimeKey] = time.Now().UTC().Format("2006-01-02T15:04:05Z")
+	// Set query start time so NOW() returns a stable value per SPARQL spec
+	// (§17.4.5.1: the same value in every call of one query execution). A
+	// sub-SELECT has a prologue of its own, so the time lives on the
+	// evaluation, not on the query: outer and inner NOW() agree.
+	if ts, ok := q.Prefixes[queryStartTimeKey]; ok {
+		ec.adoptStartTime(ts)
+	} else {
+		q.Prefixes[queryStartTimeKey] = ec.startTime()
 	}
 	var solutions []map[string]rdflibgo.Term
 	if initBindings != nil && len(initBindings) > 0 {
@@ -200,6 +204,7 @@ func evalSelect(ec *evalCtx, g *rdflibgo.Graph, q *ParsedQuery, solutions []map[
 				return nil, nil
 			}
 			ns := copyBindings(s)
+			ec.nextSolution()
 			for _, pe := range q.ProjectExprs {
 				val := evalExprWithGraph(ec, pe.Expr, ns, q.Prefixes, g, q.NamedGraphs)
 				if val != nil {
@@ -489,6 +494,7 @@ func evalAggregation(ec *evalCtx, g *rdflibgo.Graph, q *ParsedQuery, solutions [
 		}
 		grp := groups[k]
 		row := copyBindings(grp.keyBinds)
+		ec.nextSolution()
 
 		for _, pe := range q.ProjectExprs {
 			val := evalAggExprWithGraph(ec, pe.Expr, grp.members, q.Prefixes, g, q.NamedGraphs)
@@ -692,7 +698,7 @@ func evalConstruct(ec *evalCtx, g *rdflibgo.Graph, q *ParsedQuery, solutions []m
 			if s == nil || p == nil || o == nil {
 				continue
 			}
-			subj, okS := s.(rdflibgo.Subject)
+			subj, okS := templateSubject(s)
 			pred, okP := p.(rdflibgo.URIRef)
 			if !okS || !okP {
 				continue
@@ -745,9 +751,47 @@ func resolveTemplateValue(s string, bindings map[string]rdflibgo.Term, prefixes 
 	}
 	// Triple term in CONSTRUCT template
 	if strings.HasPrefix(s, "<<( ") && strings.HasSuffix(s, " )>>") {
-		return resolveTripleTermPattern(s, bindings, prefixes)
+		return resolveTripleTermTemplate(s, bindings, prefixes, scope)
 	}
 	return resolveTermRef(s, prefixes)
+}
+
+// templateSubject reports whether t may be the subject of an instantiated
+// template triple. A triple term is an object-only term (RDF 1.2 Concepts
+// §3.1: the subject is an IRI or a blank node), so a template that puts one
+// there, or a variable bound to one, produces no triple.
+func templateSubject(t rdflibgo.Term) (rdflibgo.Subject, bool) {
+	if _, isTT := t.(rdflibgo.TripleTerm); isTT {
+		return nil, false
+	}
+	subj, ok := t.(rdflibgo.Subject)
+	return subj, ok
+}
+
+// resolveTripleTermTemplate instantiates "<<( s p o )>>" in a template. Unlike
+// resolveTripleTermPattern its components may be blank node labels, which map
+// to fresh blank nodes through scope exactly as they do outside the triple
+// term, so "_:b e:q 1" and "<<( _:b e:p ?o )>>" name one node.
+func resolveTripleTermTemplate(s string, bindings map[string]rdflibgo.Term, prefixes map[string]string, scope bnodes.Scope) rdflibgo.Term {
+	parts := splitTripleTermParts(s[4 : len(s)-4])
+	if len(parts) != 3 {
+		return nil
+	}
+	st := resolveTemplateValue(parts[0], bindings, prefixes, scope)
+	pt := resolveTemplateValue(parts[1], bindings, prefixes, scope)
+	ot := resolveTemplateValue(parts[2], bindings, prefixes, scope)
+	if st == nil || pt == nil || ot == nil {
+		return nil
+	}
+	subj, ok := templateSubject(st)
+	if !ok {
+		return nil
+	}
+	pred, ok := pt.(rdflibgo.URIRef)
+	if !ok {
+		return nil
+	}
+	return rdflibgo.NewTripleTerm(subj, pred, ot)
 }
 
 func resolveTermRef(s string, prefixes map[string]string) rdflibgo.Term {
@@ -891,6 +935,7 @@ func evalPattern(ec *evalCtx, g *rdflibgo.Graph, pattern Pattern, prefixes map[s
 			if ec.stop() {
 				return nil
 			}
+			ec.nextSolution()
 			val := evalExprWithGraph(ec, p.Expr, b, prefixes, g, namedGraphs)
 			nb := copyBindings(b)
 			if val != nil {
@@ -1304,6 +1349,7 @@ func evalPatternPreBound(ec *evalCtx, g *rdflibgo.Graph, pattern Pattern, pre ma
 				return nil
 			}
 			nb := copyBindings(b)
+			ec.nextSolution()
 			if val := evalWith(p.Expr, b); val != nil {
 				nb[p.Var] = val
 			}
@@ -1970,7 +2016,10 @@ func matchTripleTermPattern(tt rdflibgo.TripleTerm, pattern string, bindings map
 		} else {
 			// Concrete term: resolve and compare
 			expected := resolvePatternTerm(c.pattern, nil, prefixes)
-			if expected == nil || !termValuesEqual(expected, c.actual) {
+			// RDF term identity, as the ground form <<( s p o )>> uses: a
+			// triple term holds terms, not values (RDF 1.2 Concepts §3.1), so
+			// 1 does not match "1.0"^^xsd:decimal.
+			if expected == nil || term.TermKey(expected) != term.TermKey(c.actual) {
 				return nil
 			}
 		}

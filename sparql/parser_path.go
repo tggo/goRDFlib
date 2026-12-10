@@ -55,7 +55,7 @@ func (p *sparqlParser) parsePredicateOrPath() (string, paths.Path, error) {
 	if ch == 'a' && p.atTypeShorthand() {
 		p.pos++
 		pred := "<" + rdflibgo.RDF.Type.Value() + ">"
-		if p.pos < len(p.input) && (isPathModifier(p.input[p.pos]) || (p.input[p.pos] == '?' && (p.pos+1 >= len(p.input) || !isNameByte(p.input[p.pos+1])))) {
+		if p.pathOperatorFollows() {
 			p.pos = savedPos
 			path, err := p.parsePathExpr()
 			if err != nil {
@@ -74,19 +74,36 @@ func (p *sparqlParser) parsePredicateOrPath() (string, paths.Path, error) {
 
 	// Check if followed by path operators (/, |, *, +)
 	// Also check ? when not followed by a name char (variable)
-	if p.pos < len(p.input) {
-		ch2 := p.input[p.pos]
-		if isPathModifier(ch2) || (ch2 == '?' && (p.pos+1 >= len(p.input) || !isNameByte(p.input[p.pos+1]))) {
-			p.pos = savedPos
-			path, err := p.parsePathExpr()
-			if err != nil {
-				return "", nil, err
-			}
-			return "", path, nil
+	if p.pathOperatorFollows() {
+		p.pos = savedPos
+		path, err := p.parsePathExpr()
+		if err != nil {
+			return "", nil, err
 		}
+		return "", path, nil
 	}
 
 	return pred, nil, nil
+}
+
+// pathOperatorFollows reports whether a path operator comes next, after any
+// whitespace and comments: SPARQL 1.1 grammar [88] PathAlternative and [89]
+// PathSequence allow whitespace around "/" and "|" ("?s e:p / e:q ?o"). A "?"
+// counts only when no name follows it, so "e:p ?o" stays a predicate and a
+// variable. The position is left where it was.
+func (p *sparqlParser) pathOperatorFollows() bool {
+	saved := p.pos
+	defer func() { p.pos = saved }()
+	p.skipWS()
+	if p.pos >= len(p.input) {
+		return false
+	}
+	ch := p.input[p.pos]
+	// "?s e:p +1": after whitespace a "+" that starts a number is the object.
+	if ch == '+' && p.pos > saved && p.pos+1 < len(p.input) && (p.input[p.pos+1] >= '0' && p.input[p.pos+1] <= '9' || p.input[p.pos+1] == '.') {
+		return false
+	}
+	return isPathModifier(ch) || (ch == '?' && (p.pos+1 >= len(p.input) || !isNameByte(p.input[p.pos+1])))
 }
 
 func isPathModifier(ch byte) bool {

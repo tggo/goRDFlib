@@ -15,27 +15,31 @@ func castXSD(name string, val rdflibgo.Term) rdflibgo.Term {
 
 	switch name {
 	case "XSD:BOOLEAN":
-		if isURI {
-			return nil // can't cast URI to boolean
-		}
-		if !isLit {
-			return nil
+		if isURI || !isLit {
+			return nil // can't cast an IRI or a triple term to boolean
 		}
 		s := lit.Lexical()
 		dt := lit.Datatype()
 		if dt == rdflibgo.XSDBoolean {
-			// Normalize: "0"/"1" → "false"/"true"
-			return rdflibgo.NewLiteral(effectiveBooleanValue(val))
-		}
-		if isNumericDatatype(dt) {
-			f, err := strconv.ParseFloat(s, 64)
-			if err != nil {
+			// An ill-typed xsd:boolean has no value to cast (F&O 17.1: the
+			// lexical space is true, false, 1, 0).
+			if !isBooleanLexical(s) {
 				return nil
 			}
-			return rdflibgo.NewLiteral(f != 0)
+			return boolTerm(booleanValue(lit))
 		}
-		// String/plain literal
-		switch strings.ToLower(s) {
+		if isNumericDatatype(dt) {
+			// F&O 19.1.2.2: zero and NaN are false, any other number true.
+			f, ok := parseDoubleLexical(strings.TrimSpace(s))
+			if !ok {
+				return nil
+			}
+			return boolTerm(f != 0 && !math.IsNaN(f))
+		}
+		if !isSimpleOrXSDString(lit) {
+			return nil // a language-tagged string or another datatype
+		}
+		switch strings.TrimSpace(s) {
 		case "true", "1":
 			return boolTerm(true)
 		case "false", "0":
@@ -48,62 +52,72 @@ func castXSD(name string, val rdflibgo.Term) rdflibgo.Term {
 		if !isLit {
 			return nil
 		}
-		s := lit.Lexical()
+		s := strings.TrimSpace(lit.Lexical())
 		dt := lit.Datatype()
-		if dt == rdflibgo.XSDBoolean {
-			if s == "true" || s == "1" {
-				return rdflibgo.NewLiteral(1, rdflibgo.WithDatatype(rdflibgo.XSDInteger))
+		switch {
+		case dt == rdflibgo.XSDBoolean:
+			if !isBooleanLexical(lit.Lexical()) {
+				return nil
 			}
-			return rdflibgo.NewLiteral(0, rdflibgo.WithDatatype(rdflibgo.XSDInteger))
-		}
-		if isNumericDatatype(dt) {
-			// From numeric: truncate to integer
-			if f, err := strconv.ParseFloat(s, 64); err == nil {
-				if math.IsNaN(f) || math.IsInf(f, 0) || f > float64(math.MaxInt64) || f < float64(math.MinInt64) {
-					return nil
-				}
-				return rdflibgo.NewLiteral(int64(f), rdflibgo.WithDatatype(rdflibgo.XSDInteger))
+			if booleanValue(lit) {
+				return rdflibgo.NewLiteral("1", rdflibgo.WithDatatype(rdflibgo.XSDInteger))
 			}
+			return rdflibgo.NewLiteral("0", rdflibgo.WithDatatype(rdflibgo.XSDInteger))
+		case isNumericDatatype(dt) && !isIntegral(val):
+			// A decimal, float or double truncates toward zero, exactly: the
+			// value of 1234567890123456789.7 or 1e20 does not fit a float64
+			// or an int64 (F&O 19.1.2.2).
+			i, ok := truncatedInteger(s, dt)
+			if !ok {
+				return nil
+			}
+			return rdflibgo.NewLiteral(i.String(), rdflibgo.WithDatatype(rdflibgo.XSDInteger))
+		case !isNumericDatatype(dt) && !isSimpleOrXSDString(lit):
+			return nil // a language-tagged string or another datatype
 		}
-		// From string/plain: must be a valid integer lexical form
-		if _, err := strconv.ParseInt(strings.TrimLeft(s, "+"), 10, 64); err == nil {
-			return rdflibgo.NewLiteral(s, rdflibgo.WithDatatype(rdflibgo.XSDInteger))
+		// An integer or a string: the lexical form must be in the integer
+		// lexical space ("+++5" is not), and the value is exact.
+		if !isIntegerLexical(s) {
+			return nil
 		}
-		return nil
+		i, ok := new(big.Int).SetString(strings.TrimPrefix(s, "+"), 10)
+		if !ok {
+			return nil
+		}
+		return rdflibgo.NewLiteral(i.String(), rdflibgo.WithDatatype(rdflibgo.XSDInteger))
 
-	case "XSD:FLOAT":
+	case "XSD:FLOAT", "XSD:DOUBLE":
 		if !isLit {
 			return nil
 		}
-		s := lit.Lexical()
-		if lit.Datatype() == rdflibgo.XSDBoolean {
-			if s == "true" || s == "1" {
-				s = "1.0"
-			} else {
-				s = "0.0"
+		bits, dtype := 64, rdflibgo.XSDDouble
+		if name == "XSD:FLOAT" {
+			bits, dtype = 32, rdflibgo.XSDFloat
+		}
+		s := strings.TrimSpace(lit.Lexical())
+		dt := lit.Datatype()
+		switch {
+		case dt == rdflibgo.XSDBoolean:
+			if !isBooleanLexical(lit.Lexical()) {
+				return nil
 			}
+			s = "0"
+			if booleanValue(lit) {
+				s = "1"
+			}
+		case !isNumericDatatype(dt) && !isSimpleOrXSDString(lit):
+			return nil // a language-tagged string or another datatype
 		}
-		if f, err := strconv.ParseFloat(s, 32); err == nil {
-			return rdflibgo.NewLiteral(strconv.FormatFloat(float64(float32(f)), 'E', -1, 32), rdflibgo.WithDatatype(rdflibgo.XSDFloat))
-		}
-		return nil
-
-	case "XSD:DOUBLE":
-		if !isLit {
+		// The XSD lexical space only: ParseFloat alone takes "inf",
+		// "Infinity", "0x10" and "1_0".
+		f, ok := parseDoubleLexical(s)
+		if !ok {
 			return nil
 		}
-		s := lit.Lexical()
-		if lit.Datatype() == rdflibgo.XSDBoolean {
-			if s == "true" || s == "1" {
-				s = "1.0"
-			} else {
-				s = "0.0"
-			}
+		if bits == 32 {
+			f = float64(float32(f))
 		}
-		if f, err := strconv.ParseFloat(s, 64); err == nil {
-			return rdflibgo.NewLiteral(strconv.FormatFloat(f, 'E', -1, 64), rdflibgo.WithDatatype(rdflibgo.XSDDouble))
-		}
-		return nil
+		return rdflibgo.NewLiteral(formatCastFloat(f, bits), rdflibgo.WithDatatype(dtype))
 
 	case "XSD:DECIMAL":
 		if !isLit {
@@ -116,6 +130,9 @@ func castXSD(name string, val rdflibgo.Term) rdflibgo.Term {
 				return rdflibgo.NewLiteral("1", rdflibgo.WithDatatype(rdflibgo.XSDDecimal))
 			}
 			return rdflibgo.NewLiteral("0", rdflibgo.WithDatatype(rdflibgo.XSDDecimal))
+		}
+		if !isNumericDatatype(dt) && !isSimpleOrXSDString(lit) {
+			return nil // a language-tagged string or another datatype
 		}
 		// Reject scientific notation strings (not valid xsd:decimal)
 		if !isNumericDatatype(dt) && strings.ContainsAny(s, "eE") {
@@ -188,12 +205,16 @@ func castXSD(name string, val rdflibgo.Term) rdflibgo.Term {
 				}
 			}
 		} else if dt == rdflibgo.XSDDouble || dt == rdflibgo.XSDFloat {
-			if f, err := strconv.ParseFloat(s, 64); err == nil {
-				if f == float64(int64(f)) && f != 0 {
-					s = strconv.FormatInt(int64(f), 10)
-				} else if f == 0 {
+			if f, ok := parseDoubleLexical(strings.TrimSpace(s)); ok {
+				switch {
+				case math.IsNaN(f) || math.IsInf(f, 0):
+					// The XSD spellings, not Go's "+Inf" (F&O 19.1.2.2).
+					s = formatFloatLexical(f, 64)
+				case f == 0:
 					s = "0"
-				} else {
+				case math.Abs(f) < 1<<62 && f == math.Trunc(f):
+					s = strconv.FormatInt(int64(f), 10)
+				default:
 					s = strconv.FormatFloat(f, 'f', -1, 64)
 				}
 			}
@@ -201,4 +222,35 @@ func castXSD(name string, val rdflibgo.Term) rdflibgo.Term {
 		return rdflibgo.NewLiteral(s, rdflibgo.WithDatatype(rdflibgo.XSDString))
 	}
 	return nil
+}
+
+// formatCastFloat writes the lexical form of a double or float produced by a
+// cast: the XSD spellings INF, -INF and NaN, and the 'E' form otherwise.
+func formatCastFloat(f float64, bits int) string {
+	if math.IsNaN(f) || math.IsInf(f, 0) {
+		return formatFloatLexical(f, bits)
+	}
+	return strconv.FormatFloat(f, 'E', -1, bits)
+}
+
+// truncatedInteger is the integer part of a decimal, float or double lexical
+// form, truncated toward zero. It is exact for any size, and not ok for NaN,
+// INF and an ill-formed lexical form (XPath casting: FOCA0002).
+func truncatedInteger(lex string, dt rdflibgo.URIRef) (*big.Int, bool) {
+	if dt == rdflibgo.XSDDecimal {
+		if !isDecimalLexical(lex) {
+			return nil, false
+		}
+		r, ok := new(big.Rat).SetString(decimalForRat(lex))
+		if !ok {
+			return nil, false
+		}
+		return new(big.Int).Quo(r.Num(), r.Denom()), true
+	}
+	f, ok := parseDoubleLexical(lex)
+	if !ok || math.IsNaN(f) || math.IsInf(f, 0) {
+		return nil, false
+	}
+	i, _ := new(big.Float).SetFloat64(f).Int(nil)
+	return i, true
 }

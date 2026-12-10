@@ -112,7 +112,7 @@ func evalInsertData(ec *evalCtx, ds *Dataset, op *InsertDataOp, prefixes map[str
 			if s == nil || p == nil || o == nil {
 				continue
 			}
-			subj, ok := s.(term.Subject)
+			subj, ok := s.(rdflibgo.Subject) // a triple term subject is written as is: stores hold generalized triples (storetest TermRoundTrip/triple_term_subject)
 			if !ok {
 				continue
 			}
@@ -139,7 +139,7 @@ func evalDeleteData(ec *evalCtx, ds *Dataset, op *DeleteDataOp, prefixes map[str
 			if s == nil || p == nil || o == nil {
 				continue
 			}
-			subj, ok := s.(term.Subject)
+			subj, ok := s.(rdflibgo.Subject)
 			if !ok {
 				continue
 			}
@@ -196,7 +196,7 @@ func evalDeleteWhere(ec *evalCtx, ds *Dataset, op *DeleteWhereOp, prefixes map[s
 				if s == nil || p == nil || o == nil {
 					continue
 				}
-				subj, ok := s.(term.Subject)
+				subj, ok := s.(rdflibgo.Subject)
 				if !ok {
 					continue
 				}
@@ -271,7 +271,7 @@ func evalModify(ec *evalCtx, ds *Dataset, op *ModifyOp, prefixes map[string]stri
 				if s == nil || p == nil || o == nil {
 					continue
 				}
-				subj, ok := s.(term.Subject)
+				subj, ok := s.(rdflibgo.Subject)
 				if !ok {
 					continue
 				}
@@ -294,7 +294,7 @@ func evalModify(ec *evalCtx, ds *Dataset, op *ModifyOp, prefixes map[string]stri
 				if s == nil || p == nil || o == nil {
 					continue
 				}
-				subj, ok := s.(term.Subject)
+				subj, ok := s.(rdflibgo.Subject)
 				if !ok {
 					continue
 				}

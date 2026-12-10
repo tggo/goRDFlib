@@ -298,28 +298,158 @@ func ResultsEqual(a, b *Result) bool {
 	return resultEqualWithBnodes(a.Bindings, b.Bindings)
 }
 
+// resultEqualWithBnodes reports whether b is a that has its blank nodes
+// renamed: a one-to-one mapping of the blank nodes of a onto those of b that
+// turns the rows of a into the rows of b, as a multiset. The collapsed keys
+// only sort the rows into buckets that can match; collapsing alone said
+// (_:x, _:x) equals (_:x, _:y).
 func resultEqualWithBnodes(a, b []map[string]rdflibgo.Term) bool {
-	// Build keys ignoring bnode labels (replace all bnodes with placeholder)
-	aKeys := make(map[string][]int) // key → indices
-	for i, row := range a {
-		k := bindingKeyWith(row, true)
-		aKeys[k] = append(aKeys[k], i)
-	}
-	bKeys := make(map[string][]int)
+	// Rows of b by collapsed key; a row of a can only match one of its bucket.
+	buckets := make(map[string][]int, len(b))
 	for i, row := range b {
 		k := bindingKeyWith(row, true)
-		bKeys[k] = append(bKeys[k], i)
+		buckets[k] = append(buckets[k], i)
 	}
-	if len(aKeys) != len(bKeys) {
+	m := &bnodeMatcher{
+		a: a, b: b, buckets: buckets,
+		used: make([]bool, len(b)),
+		ab:   map[string]string{}, ba: map[string]string{},
+	}
+	return m.match(0)
+}
+
+// bnodeMatcher searches for a blank node bijection between two row lists.
+// Rows without a blank node match any identical row, so only rows with one
+// branch. It is not safe for concurrent use.
+type bnodeMatcher struct {
+	a, b    []map[string]rdflibgo.Term
+	buckets map[string][]int
+	used    []bool
+	ab, ba  map[string]string // blank node label of a -> b, and back
+}
+
+func (m *bnodeMatcher) match(i int) bool {
+	if i == len(m.a) {
+		return true
+	}
+	row := m.a[i]
+	for _, j := range m.buckets[bindingKeyWith(row, true)] {
+		if m.used[j] {
+			continue
+		}
+		var added []string
+		ok := m.unifyRow(row, m.b[j], &added)
+		if ok {
+			m.used[j] = true
+			if m.match(i + 1) {
+				return true
+			}
+			m.used[j] = false
+		}
+		for _, l := range added {
+			delete(m.ba, m.ab[l])
+			delete(m.ab, l)
+		}
+		if ok && !rowHasBnode(row) {
+			// Identical rows are interchangeable: the first one that fits
+			// decides, and a failure further on is no fault of the choice.
+			return false
+		}
+	}
+	return false
+}
+
+func (m *bnodeMatcher) unifyRow(x, y map[string]rdflibgo.Term, added *[]string) bool {
+	// A variable bound to nil counts as unbound, so compare what is bound.
+	if countBound(x) != countBound(y) {
 		return false
 	}
-	for k, av := range aKeys {
-		bv, ok := bKeys[k]
-		if !ok || len(av) != len(bv) {
+	for k, tx := range x {
+		ty := y[k]
+		if tx == nil || ty == nil {
+			if tx != nil || ty != nil {
+				return false
+			}
+			continue
+		}
+		if !m.unifyTerm(tx, ty, added) {
 			return false
 		}
 	}
 	return true
+}
+
+func countBound(r map[string]rdflibgo.Term) int {
+	n := 0
+	for _, v := range r {
+		if v != nil {
+			n++
+		}
+	}
+	return n
+}
+
+func rowHasBnode(r map[string]rdflibgo.Term) bool {
+	for _, v := range r {
+		if v != nil && termHasBnode(v) {
+			return true
+		}
+	}
+	return false
+}
+
+func termHasBnode(t rdflibgo.Term) bool {
+	switch v := t.(type) {
+	case rdflibgo.BNode:
+		return true
+	case rdflibgo.TripleTerm:
+		return termHasBnode(v.Subject()) || termHasBnode(v.Predicate()) || termHasBnode(v.Object())
+	}
+	return false
+}
+
+func (m *bnodeMatcher) unifyTerm(x, y rdflibgo.Term, added *[]string) bool {
+	switch vx := x.(type) {
+	case rdflibgo.BNode:
+		vy, ok := y.(rdflibgo.BNode)
+		if !ok {
+			return false
+		}
+		lx, ly := vx.Value(), vy.Value()
+		if to, seen := m.ab[lx]; seen {
+			return to == ly
+		}
+		if _, taken := m.ba[ly]; taken {
+			return false
+		}
+		m.ab[lx], m.ba[ly] = ly, lx
+		*added = append(*added, lx)
+		return true
+	case rdflibgo.TripleTerm:
+		vy, ok := y.(rdflibgo.TripleTerm)
+		return ok && m.unifyTerm(vx.Subject(), vy.Subject(), added) &&
+			m.unifyTerm(vx.Predicate(), vy.Predicate(), added) &&
+			m.unifyTerm(vx.Object(), vy.Object(), added)
+	}
+	if _, isB := y.(rdflibgo.BNode); isB {
+		return false
+	}
+	if _, isT := y.(rdflibgo.TripleTerm); isT {
+		return false
+	}
+	return resultTermKey(x) == resultTermKey(y)
+}
+
+// resultTermKey is what ResultsEqual compares for a term that is not a blank
+// node: numbers by value, but only a well-formed one (an ill-typed
+// "abc"^^xsd:integer has no value, and is not 0), everything else as written.
+func resultTermKey(t rdflibgo.Term) string {
+	if l, ok := t.(rdflibgo.Literal); ok && isNumericDatatype(l.Datatype()) {
+		if n, ok := numericOf(l); ok {
+			return fmt.Sprintf("NUM:%g", n.f)
+		}
+	}
+	return t.N3()
 }
 
 // bindingKeyWith builds a canonical string key for a binding row.
@@ -336,8 +466,8 @@ func bindingKeyWith(row map[string]rdflibgo.Term, collapseBnodes bool) string {
 					continue
 				}
 			}
-			if l, ok := v.(rdflibgo.Literal); ok && isNumericDatatype(l.Datatype()) {
-				val = fmt.Sprintf("NUM:%g", toFloat64(v))
+			if l, ok := v.(rdflibgo.Literal); ok && isNumericDatatype(l.Datatype()) && resultTermKey(l) != l.N3() {
+				val = resultTermKey(l)
 			} else {
 				val = v.N3()
 				if collapseBnodes {

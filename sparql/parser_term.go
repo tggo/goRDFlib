@@ -308,34 +308,27 @@ func decodeIRIRef(s string) (string, error) {
 
 // validateLangDir checks that a directional language tag (lang--dir) has a valid direction.
 func validateLangDir(s string) error {
-	// Find the @lang part at the end
-	// s is a raw token like `"foo"@en--ltr`
-	atIdx := -1
-	// Find @ after the closing quote
-	inQuote := false
-	q := byte(0)
-	for i := 0; i < len(s); i++ {
-		if !inQuote {
-			if s[i] == '"' || s[i] == '\'' {
-				inQuote = true
-				q = s[i]
-			}
-		} else {
-			if s[i] == '\\' {
-				i++
-				continue
-			}
-			if s[i] == q {
-				inQuote = false
-			}
-		}
-		if !inQuote && s[i] == '@' {
-			atIdx = i
-		}
-	}
-	if atIdx < 0 {
+	if s == "" || (s[0] != '"' && s[0] != '\'') {
 		return nil
 	}
+	// The tag follows the closing quote. Finding the quote with
+	// closingQuoteIndex, as validateStringEscapes does, keeps an "@" or a
+	// quote inside a long literal ("""a " b @c--bad""") out of the tag.
+	quote := s[0]
+	long := len(s) >= 6 && s[1] == quote && s[2] == quote
+	end := closingQuoteIndex(s, quote, long)
+	if end < 0 {
+		return nil // unterminated: reported by the caller
+	}
+	rest := s[end+1:]
+	if long {
+		rest = s[end+3:]
+	}
+	if rest == "" || rest[0] != '@' {
+		return nil
+	}
+	atIdx := 0
+	s = rest
 	langDir := s[atIdx+1:]
 	if idx := strings.Index(langDir, "--"); idx >= 0 {
 		dir := strings.ToLower(langDir[idx+2:])

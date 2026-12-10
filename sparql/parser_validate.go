@@ -211,16 +211,27 @@ func collectVarsInto(p Pattern, vars map[string]bool) {
 	switch pat := p.(type) {
 	case *BGP:
 		for _, t := range pat.Triples {
-			if strings.HasPrefix(t.Subject, "?") {
-				vars[t.Subject[1:]] = true
-			}
-			if strings.HasPrefix(t.Predicate, "?") {
-				vars[t.Predicate[1:]] = true
-			}
-			if strings.HasPrefix(t.Object, "?") {
-				vars[t.Object[1:]] = true
+			for _, term := range [3]string{t.Subject, t.Predicate, t.Object} {
+				if strings.HasPrefix(term, "<<( ") {
+					collectTripleTermVars(term, vars)
+				} else if strings.HasPrefix(term, "?") {
+					vars[term[1:]] = true
+				}
 			}
 		}
+	case *GraphPattern:
+		// §18.2.1: GRAPH ?g { P } has the variables of P and ?g.
+		collectVarsInto(pat.Pattern, vars)
+		if strings.HasPrefix(pat.Name, "?") {
+			vars[pat.Name[1:]] = true
+		}
+	case *ValuesPattern:
+		for _, v := range pat.Vars {
+			vars[v] = true
+		}
+	case *MinusPattern:
+		// The right side of MINUS never contributes variables (§18.2.1).
+		collectVarsInto(pat.Left, vars)
 	case *JoinPattern:
 		collectVarsInto(pat.Left, vars)
 		collectVarsInto(pat.Right, vars)
@@ -243,6 +254,33 @@ func collectVarsInto(p Pattern, vars map[string]bool) {
 	case *SubqueryPattern:
 		for _, v := range pat.Query.Variables {
 			vars[v] = true
+		}
+	}
+}
+
+// collectTripleTermVars adds the variables of a "<<( s p o )>>" pattern string.
+// Quoted strings and IRIs are skipped, so "a ?b" is no variable.
+func collectTripleTermVars(s string, vars map[string]bool) {
+	for i := 0; i < len(s); i++ {
+		switch c := s[i]; {
+		case c == '"' || c == '\'':
+			for i++; i < len(s) && s[i] != c; i++ {
+				if s[i] == '\\' {
+					i++
+				}
+			}
+		case c == '<' && i+1 < len(s) && s[i+1] != '<' && s[i+1] != '(' && s[i+1] != ' ' && s[i+1] != '=':
+			for i++; i < len(s) && s[i] != '>'; i++ {
+			}
+		case c == '?' || c == '$':
+			j := i + 1
+			for j < len(s) && isNameByte(s[j]) {
+				j++
+			}
+			if j > i+1 {
+				vars[s[i+1:j]] = true
+			}
+			i = j - 1
 		}
 	}
 }
