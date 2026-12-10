@@ -28,7 +28,14 @@ func (x *exchange) update(req *protocolRequest) error {
 	// all: the combination with the protocol parameters is an error either way.
 	if len(req.defaultGraphs) > 0 || len(req.namedGraphs) > 0 {
 		for _, op := range u.Operations {
-			if m, ok := op.(*sparql.ModifyOp); ok && (m.With != "" || len(m.Using) > 0) {
+			with, using := "", 0
+			switch m := op.(type) {
+			case *sparql.ModifyOp:
+				with, using = m.With, len(m.Using)
+			case *sparql.DeleteWhereOp:
+				with, using = m.With, len(m.Using)
+			}
+			if with != "" || using > 0 {
 				return httpErrf(http.StatusBadRequest,
 					"using-graph-uri and using-named-graph-uri must not be combined with USING, USING NAMED or WITH in the update (SPARQL 1.1 Protocol §2.2.3)")
 			}

@@ -122,13 +122,15 @@ func TestUsingParametersConflictWithDatasetClauses(t *testing.T) {
 		"using-named-graph-uri": "?using-named-graph-uri=" + url.QueryEscape(ex+"g1"),
 	}
 	updates := map[string]string{
-		"WITH":                    `WITH <` + ex + `g1> DELETE { ?s ?p ?o } WHERE { ?s ?p ?o }`,
-		"WITH the default graph":  `WITH <` + store.DefaultGraphIRI + `> DELETE { ?s ?p ?o } WHERE { ?s ?p ?o }`,
-		"WITH insert only":        `WITH <` + ex + `g1> INSERT { ?s <` + ex + `q> ?o } WHERE { ?s ?p ?o }`,
-		"USING":                   `DELETE { ?s ?p ?o } USING <` + ex + `g1> WHERE { ?s ?p ?o }`,
-		"USING NAMED":             `INSERT { ?s <` + ex + `q> ?o } USING NAMED <` + ex + `g1> WHERE { GRAPH ?g { ?s ?p ?o } }`,
-		"USING the default graph": `DELETE { ?s ?p ?o } USING <` + store.DefaultGraphIRI + `> WHERE { ?s ?p ?o }`,
-		"second operation":        `INSERT DATA { <` + ex + `a> <` + ex + `b> 1 } ; WITH <` + ex + `g1> DELETE { ?s ?p ?o } WHERE { ?s ?p ?o }`,
+		"WITH":                                `WITH <` + ex + `g1> DELETE { ?s ?p ?o } WHERE { ?s ?p ?o }`,
+		"WITH the default graph":              `WITH <` + store.DefaultGraphIRI + `> DELETE { ?s ?p ?o } WHERE { ?s ?p ?o }`,
+		"WITH DELETE WHERE":                   `WITH <` + ex + `g1> DELETE WHERE { ?s ?p ?o }`,
+		"WITH the default graph DELETE WHERE": `WITH <` + store.DefaultGraphIRI + `> DELETE WHERE { ?s ?p ?o }`,
+		"WITH insert only":                    `WITH <` + ex + `g1> INSERT { ?s <` + ex + `q> ?o } WHERE { ?s ?p ?o }`,
+		"USING":                               `DELETE { ?s ?p ?o } USING <` + ex + `g1> WHERE { ?s ?p ?o }`,
+		"USING NAMED":                         `INSERT { ?s <` + ex + `q> ?o } USING NAMED <` + ex + `g1> WHERE { GRAPH ?g { ?s ?p ?o } }`,
+		"USING the default graph":             `DELETE { ?s ?p ?o } USING <` + store.DefaultGraphIRI + `> WHERE { ?s ?p ?o }`,
+		"second operation":                    `INSERT DATA { <` + ex + `a> <` + ex + `b> 1 } ; WITH <` + ex + `g1> DELETE { ?s ?p ?o } WHERE { ?s ?p ?o }`,
 	}
 	for pn, q := range params {
 		for un, upd := range updates {

@@ -285,6 +285,10 @@ func (*DeleteDataOp) isUpdateOp() {}
 type DeleteWhereOp struct {
 	Quads []QuadPattern
 	Using []UsingClause
+	// With is the IRI of a WITH clause. The parser has already applied it to
+	// the default-graph quads; it is kept so a caller can see that the update
+	// named a graph (the Protocol's using-graph-uri must not meet it, §2.2.3).
+	With string
 }
 
 func (*DeleteWhereOp) isUpdateOp() {}

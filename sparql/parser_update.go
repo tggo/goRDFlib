@@ -270,7 +270,7 @@ func (p *sparqlParser) parseDeleteWhereWith(graphIRI string) (*DeleteWhereOp, er
 			quads[i].Graph = graphIRI
 		}
 	}
-	return &DeleteWhereOp{Quads: quads}, nil
+	return &DeleteWhereOp{Quads: quads, With: graphIRI}, nil
 }
 
 // checkDataTriples applies the rules of INSERT DATA and DELETE DATA to the

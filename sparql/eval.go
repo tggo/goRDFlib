@@ -1453,11 +1453,27 @@ func projectedBindings(q *ParsedQuery, pre map[string]rdflibgo.Term) map[string]
 	}
 	inner := make(map[string]rdflibgo.Term, len(q.Variables))
 	for _, v := range q.Variables {
+		if computed(q, v) {
+			continue
+		}
 		if t, ok := pre[v]; ok {
 			inner[v] = t
 		}
 	}
 	return inner
+}
+
+// computed reports whether q assigns v with (expr AS ?v). Such a variable
+// meets the initial binding outside the sub-SELECT, as a Join (§18.5); inside
+// it would be written into every row, and DISTINCT would then merge the
+// solution whose expression errored with the one that computed the same value.
+func computed(q *ParsedQuery, v string) bool {
+	for _, pe := range q.ProjectExprs {
+		if pe.Var == v {
+			return true
+		}
+	}
+	return false
 }
 
 // optionalSide is the right side of an OPTIONAL, prepared once per
