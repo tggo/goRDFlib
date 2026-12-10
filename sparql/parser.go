@@ -1,6 +1,10 @@
 package sparql
 
-import "github.com/tggo/goRDFlib/internal/iri"
+import (
+	"fmt"
+
+	"github.com/tggo/goRDFlib/internal/iri"
+)
 
 // Parse parses a SPARQL query string.
 // Ported from: rdflib.plugins.sparql.parser.parseQuery
@@ -11,6 +15,9 @@ func Parse(input string) (*ParsedQuery, error) {
 		prefixes: make(map[string]string),
 	}
 	q, err := p.parse()
+	if p.tooDeep != nil {
+		return nil, p.tooDeep
+	}
 	if err == nil {
 		// Anything left is not part of the query. A solution modifier the
 		// parser stopped at (ORDER BY (?a)*2 LIMIT 1) used to be dropped,
@@ -39,6 +46,9 @@ func ParseUpdate(input string) (*ParsedUpdate, error) {
 		prefixes: make(map[string]string),
 	}
 	u, err := p.parseUpdate()
+	if p.tooDeep != nil {
+		return nil, p.tooDeep
+	}
 	if p.undeclaredPrefix != nil { // the likelier cause of any later error
 		return nil, p.undeclaredPrefix
 	}
@@ -56,8 +66,13 @@ func ParseUpdate(input string) (*ParsedUpdate, error) {
 }
 
 type sparqlParser struct {
-	input    string
-	pos      int
+	input string
+	pos   int
+	// depth is the current nesting of groups, expressions, paths, blank
+	// node lists, collections and triple terms (enter/leave); tooDeep is
+	// set once it exceeds maxParseDepth.
+	depth    int
+	tooDeep  error
 	prefixes map[string]string
 	// base is the prologue's BASE, inherited by every sub-SELECT (issue #74).
 	base            string
@@ -291,3 +306,27 @@ func snippet(s string) string {
 	}
 	return s
 }
+
+// maxParseDepth bounds the nesting the recursive-descent parser follows. A
+// Go stack overflow is fatal and cannot be recovered, and a query is often
+// untrusted input (an endpoint), so FILTER((((...)))) three million deep
+// must be an error, not a crash. No real query comes near it.
+const maxParseDepth = 1000
+
+// enter is called on entering a recursive production. Past maxParseDepth it
+// records ErrQueryTooDeep, moves to the end of the input so every loop
+// above ends, and reports false; the caller returns at once.
+func (p *sparqlParser) enter() bool {
+	if p.depth >= maxParseDepth {
+		if p.tooDeep == nil {
+			p.tooDeep = fmt.Errorf("%w: more than %d levels at pos %d", ErrQueryTooDeep, maxParseDepth, p.pos)
+		}
+		p.pos = len(p.input)
+		return false
+	}
+	p.depth++
+	return true
+}
+
+// leave ends a production enter admitted.
+func (p *sparqlParser) leave() { p.depth-- }

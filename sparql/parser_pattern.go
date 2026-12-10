@@ -8,6 +8,10 @@ import (
 )
 
 func (p *sparqlParser) parseGroupGraphPattern() (Pattern, error) {
+	if !p.enter() {
+		return nil, p.tooDeep
+	}
+	defer p.leave()
 	p.skipWS()
 	if p.pos >= len(p.input) || p.input[p.pos] != '{' {
 		return nil, p.errorf("expected '{'")
@@ -515,6 +519,10 @@ func (p *sparqlParser) parseAnnotationsAndReifiers(subj, pred, obj string, predP
 
 // parseAnnotationBlock parses the contents of {| pred obj [; pred obj]* |} and returns triples with reifierID as subject.
 func (p *sparqlParser) parseAnnotationBlock(reifierID string) ([]Triple, error) {
+	if !p.enter() {
+		return nil, p.tooDeep
+	}
+	defer p.leave()
 	var triples []Triple
 	for {
 		p.skipWS()

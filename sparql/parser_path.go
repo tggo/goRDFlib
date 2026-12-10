@@ -199,6 +199,10 @@ func (p *sparqlParser) applyPathMod(elt paths.Path) paths.Path {
 }
 
 func (p *sparqlParser) parsePathPrimary() (paths.Path, error) {
+	if !p.enter() {
+		return nil, p.tooDeep
+	}
+	defer p.leave()
 	p.skipWS()
 	if p.pos >= len(p.input) {
 		return nil, p.errorf("expected path element")

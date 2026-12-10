@@ -220,6 +220,10 @@ func (p *sparqlParser) parseMulExpr() (Expr, error) {
 }
 
 func (p *sparqlParser) parseUnaryExpr() (Expr, error) {
+	if !p.enter() {
+		return nil, p.tooDeep
+	}
+	defer p.leave()
 	p.skipWS()
 	if p.pos < len(p.input) && p.input[p.pos] == '!' {
 		// Check for ! EXISTS (same as NOT EXISTS)
@@ -257,6 +261,10 @@ func (p *sparqlParser) parseUnaryExpr() (Expr, error) {
 }
 
 func (p *sparqlParser) parsePrimaryExpr() (Expr, error) {
+	if !p.enter() {
+		return nil, p.tooDeep
+	}
+	defer p.leave()
 	p.skipWS()
 	if p.pos >= len(p.input) {
 		return nil, p.errorf("unexpected end of expression")
