@@ -11,6 +11,14 @@ func Parse(input string) (*ParsedQuery, error) {
 		prefixes: make(map[string]string),
 	}
 	q, err := p.parse()
+	if err == nil {
+		// Anything left is not part of the query. A solution modifier the
+		// parser stopped at (ORDER BY (?a)*2 LIMIT 1) used to be dropped,
+		// with every modifier after it.
+		if p.skipWS(); p.pos < len(p.input) {
+			err = p.errorf("unexpected %q after the query", snippet(p.input[p.pos:]))
+		}
+	}
 	if p.undeclaredPrefix != nil { // the likelier cause of any later error
 		return nil, p.undeclaredPrefix
 	}
@@ -274,4 +282,12 @@ func (p *sparqlParser) parseTrailingValues(q *ParsedQuery) error {
 		q.Where = &JoinPattern{Left: q.Where, Right: vp}
 	}
 	return nil
+}
+
+// snippet is the start of s, for an error message.
+func snippet(s string) string {
+	if len(s) > 20 {
+		return s[:20] + "..."
+	}
+	return s
 }

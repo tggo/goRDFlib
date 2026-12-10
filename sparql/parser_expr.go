@@ -7,22 +7,11 @@ import (
 	rdflibgo "github.com/tggo/goRDFlib"
 )
 
-// parseExpr parses a SPARQL expression (simplified: handles comparisons, booleans, function calls).
+// parseExpr parses a SPARQL Expression ([110]). A bracketed one is a
+// primary expression of parseOrExpr, so (1+2)*3 is one expression; reading
+// the brackets here first stopped at the ')' and lost the '*3'.
 func (p *sparqlParser) parseExpr() (Expr, error) {
 	p.skipWS()
-
-	// Handle parenthesized expressions
-	if p.pos < len(p.input) && p.input[p.pos] == '(' {
-		p.pos++
-		expr, err := p.parseOrExpr()
-		if err != nil {
-			return nil, err
-		}
-		p.skipWS()
-		p.expect(')')
-		return expr, nil
-	}
-
 	return p.parseOrExpr()
 }
 
