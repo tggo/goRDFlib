@@ -49,7 +49,7 @@ func (e *afUnionExpr) Eval(ctx *nodeExprContext) []Term {
 	var out []Term
 	seen := make(map[string]bool)
 	for _, p := range e.Parts {
-		for _, t := range p.Eval(ctx) {
+		for _, t := range evalLenient(ctx, p) {
 			if k := t.TermKey(); !seen[k] {
 				seen[k] = true
 				out = append(out, t)
@@ -70,7 +70,7 @@ func (e *afIntersectionExpr) Eval(ctx *nodeExprContext) []Term {
 	// later part can only remove from it.
 	var out []Term
 	seen := make(map[string]bool)
-	for _, t := range e.Parts[0].Eval(ctx) {
+	for _, t := range evalLenient(ctx, e.Parts[0]) {
 		if k := t.TermKey(); !seen[k] {
 			seen[k] = true
 			out = append(out, t)
@@ -81,7 +81,7 @@ func (e *afIntersectionExpr) Eval(ctx *nodeExprContext) []Term {
 			return nil
 		}
 		keep := make(map[string]bool)
-		for _, t := range p.Eval(ctx) {
+		for _, t := range evalLenient(ctx, p) {
 			keep[t.TermKey()] = true
 		}
 		filtered := out[:0]
@@ -105,7 +105,7 @@ type afPathExpr struct {
 func (e *afPathExpr) Eval(ctx *nodeExprContext) []Term {
 	starts := []Term{ctx.focusNode}
 	if e.Nodes != nil {
-		starts = e.Nodes.Eval(ctx)
+		starts = evalLenient(ctx, e.Nodes)
 	}
 	var out []Term
 	seen := make(map[string]bool)
@@ -113,7 +113,7 @@ func (e *afPathExpr) Eval(ctx *nodeExprContext) []Term {
 		if s.IsNone() {
 			continue
 		}
-		for _, t := range evalPath(ctx.dataGraph, e.Path, s) {
+		for _, t := range evalPathIn(ctx.sharedGuard(), ctx.dataGraph, e.Path, s) {
 			if k := t.TermKey(); !seen[k] {
 				seen[k] = true
 				out = append(out, t)
@@ -148,7 +148,7 @@ func (e *afFilterShapeExpr) Eval(ctx *nodeExprContext) []Term {
 		return nil
 	}
 	var out []Term
-	for _, n := range e.Nodes.Eval(ctx) {
+	for _, n := range evalLenient(ctx, e.Nodes) {
 		if len(validateShapeOnNode(evalCtx, shape, n)) == 0 {
 			out = append(out, n)
 		}
@@ -175,7 +175,7 @@ func (e *afFunctionExpr) Eval(ctx *nodeExprContext) []Term {
 	}
 	argSets := make([][]term.Term, len(e.Args))
 	for i, a := range e.Args {
-		for _, t := range a.Eval(ctx) {
+		for _, t := range evalLenient(ctx, a) {
 			argSets[i] = append(argSets[i], toTerm(t))
 		}
 		if len(argSets[i]) == 0 {
@@ -306,8 +306,11 @@ func parseAFNodeExpr(ctx *afContext, node Term, depth int) (NodeExpr, error) {
 	// A sub-expression used twice is parsed twice, so the depth bound alone
 	// leaves a chain of shared pairs 2^depth nodes long. Checked once, at the
 	// top, where the walk over the graph is shared and linear.
-	if depth == 0 && exprTooLarge(ctx.shapesGraph, node) {
-		return nil, fmt.Errorf("%w: %s expands to more than %d nodes; a sub-expression used twice is expanded twice", ErrMalformedExpression, node, maxStructureSize)
+	// illFormedStructure, not exprTooLarge: that one ignores the size of a
+	// structure that also has a cycle, and a cycle through a predicate the
+	// expression does not read (ex:dummy _:e) is enough to hide 2^n nodes.
+	if depth == 0 && illFormedStructure(ctx.shapesGraph, node, true) {
+		return nil, fmt.Errorf("%w: %s contains itself or expands to more than %d nodes; a sub-expression used twice is expanded twice", ErrMalformedExpression, node, maxStructureSize)
 	}
 	g := ctx.shapesGraph
 

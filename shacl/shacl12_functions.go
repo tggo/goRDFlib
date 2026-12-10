@@ -83,6 +83,12 @@ func (ctx *evalContext) callCustomSPARQLFunction(goctx context.Context, iri stri
 	fn := fns.list[iri]
 	// The body runs at this depth, whether it is SPARQL or a node expression.
 	g := ctx.sharedGuard()
+	if !g.spend(callCost) {
+		// The run has stopped. An error would be absorbed by COALESCE, which
+		// is why the budget does not depend on it: every later call comes
+		// back here.
+		return nil, nil
+	}
 	prev := g.fnDepth
 	g.fnDepth = depth
 	defer func() { g.fnDepth = prev }()

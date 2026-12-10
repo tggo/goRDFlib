@@ -81,6 +81,9 @@ func (c *SPARQLConstraint) Evaluate(ctx *evalContext, shape *Shape, focusNode Te
 		return nil
 	}
 
+	if !ctx.sharedGuard().spend(queryCost) {
+		return ctx.workViolation(shape, focusNode)
+	}
 	rows, err := executeSPARQL(ctx.goContext(), ctx.dataGraph, query, initBindings, namedGraphs, ctx.sparqlFuncs())
 	if err != nil {
 		ctx.guard.fail(err)

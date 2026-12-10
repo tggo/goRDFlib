@@ -53,11 +53,37 @@ type failingNodeExpr interface {
 }
 
 // evalNodeExpr evaluates e, returning the failure of a SHACL 1.2 expression.
+//
+// Every evaluation is charged to the run's work budget (budget.go): a step for
+// each expression, and for every output node past the first a term. Each
+// sub-expression is evaluated through here, so the budget bounds an expression
+// whose evaluation is exponentially larger than its text: nested flatMaps,
+// an argument used twice by a function that calls itself. Once the run has
+// stopped every evaluation fails, whatever the caller makes of the failure.
 func evalNodeExpr(ctx *nodeExprContext, e NodeExpr) ([]Term, error) {
-	if f, ok := e.(failingNodeExpr); ok {
-		return f.Evaluate(ctx)
+	g := ctx.sharedGuard()
+	if !g.spend(1) {
+		return nil, g.workFailure()
 	}
-	return e.Eval(ctx), nil
+	var out []Term
+	if f, ok := e.(failingNodeExpr); ok {
+		var err error
+		if out, err = f.Evaluate(ctx); err != nil {
+			return out, err
+		}
+	} else {
+		out = e.Eval(ctx)
+	}
+	if len(out) > 1 && !g.spend((len(out)-1)*termCost) {
+		return nil, g.workFailure()
+	}
+	return out, nil
+}
+
+// evalLenient is evalNodeExpr for a caller that reads a failure as "no output
+// nodes", which is all a SHACL-AF expression has.
+func evalLenient(ctx *nodeExprContext, e NodeExpr) []Term {
+	return dropFailure(evalNodeExpr(ctx, e))
 }
 
 // dropFailure is Eval in terms of Evaluate.
@@ -74,10 +100,6 @@ type nodeExprContext struct {
 	// arguments read by shnex:arg, keyed by argKey. Nil outside such a body.
 	args map[string]NodeExpr
 
-	// depth counts the custom function bodies being evaluated, which is how a
-	// function that calls itself fails instead of overflowing the stack.
-	depth int
-
 	// The remaining fields are only populated for SHACL-AF expressions, which
 	// can call functions and validate against a shape. SHACL 1.2's shnex:
 	// expressions leave them nil.
@@ -88,11 +110,6 @@ type nodeExprContext struct {
 	// see evalContext.guard.
 	guard *recursionGuard
 }
-
-// maxCustomDepth bounds the nesting of custom node expression function
-// bodies. A function whose body calls it again has no output; the limit turns
-// that into an ErrNodeExprFailure.
-const maxCustomDepth = 128
 
 // shapeDefinitions returns the graph that shapes referenced from an expression
 // are read from: the shapes graph when the expression runs inside a validation,
@@ -278,7 +295,7 @@ func (e *PathValuesExpr) Evaluate(ctx *nodeExprContext) ([]Term, error) {
 	case 0:
 		return nil, nil
 	case 1:
-		return evalPath(ctx.dataGraph, e.Path, focusNodes[0]), nil
+		return evalPathIn(ctx.sharedGuard(), ctx.dataGraph, e.Path, focusNodes[0]), nil
 	}
 	return nil, failf("shnex:focusNode of a path values expression produced %d nodes, one is required", len(focusNodes))
 }

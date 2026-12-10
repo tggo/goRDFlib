@@ -157,7 +157,7 @@ func (ctx *afContext) applyRule(eval *evalContext, shapeID Term, rule *afRule) (
 	if rule.triple != nil {
 		return ctx.applyTripleRule(eval, rule, focusNodes)
 	}
-	return ctx.applySPARQLRule(rule, focusNodes)
+	return ctx.applySPARQLRule(eval, rule, focusNodes)
 }
 
 // applicableFocusNodes returns the shape's focus nodes that pass every
@@ -238,9 +238,9 @@ func (ctx *afContext) applyTripleRule(eval *evalContext, rule *afRule, focusNode
 			af:          ctx,
 			guard:       eval.sharedGuard(),
 		}
-		subjects := rule.triple.subject.Eval(exprCtx)
-		predicates := rule.triple.predicate.Eval(exprCtx)
-		objects := rule.triple.object.Eval(exprCtx)
+		subjects := evalLenient(exprCtx, rule.triple.subject)
+		predicates := evalLenient(exprCtx, rule.triple.predicate)
+		objects := evalLenient(exprCtx, rule.triple.object)
 
 		for _, s := range subjects {
 			if s.IsLiteral() {
@@ -267,15 +267,19 @@ func (ctx *afContext) applyTripleRule(eval *evalContext, rule *afRule, focusNode
 	return added, nil
 }
 
-func (ctx *afContext) applySPARQLRule(rule *afRule, focusNodes []Term) (int, error) {
+func (ctx *afContext) applySPARQLRule(eval *evalContext, rule *afRule, focusNodes []Term) (int, error) {
 	added := 0
 	var firstErr error
+	g := eval.sharedGuard()
 	for _, fn := range focusNodes {
 		if err := stopped(ctx.ctx); err != nil {
 			return added, err
 		}
+		if !g.spend(queryCost) {
+			return added, g.workFailure()
+		}
 		query, bindings := preBindThis(rule.query, fn)
-		triples, err := executeSPARQLConstruct(orBackground(ctx.ctx), ctx.dataGraph, query, bindings, ctx.functionsAtDepth(1, ctx.fail, nil))
+		triples, err := executeSPARQLConstruct(orBackground(ctx.ctx), ctx.dataGraph, query, bindings, ctx.functionsAtDepth(1, ctx.fail, g))
 		if err != nil {
 			if errors.Is(err, ErrQueryFailed) {
 				// The store failed, which is not a malformed rule: the pass

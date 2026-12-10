@@ -171,6 +171,9 @@ func sortParameters(params []shaclParameter) {
 // goctx is the context of the query that called the function; the function's
 // own query runs with it.
 func (fn *shaclFunction) call(goctx context.Context, ctx *afContext, args []term.Term, depth int, fail func(error), g *recursionGuard) (term.Term, error) {
+	if !g.spend(callCost) {
+		return nil, g.workFailure() // sticky: COALESCE absorbing it asks again and fails again
+	}
 	if g != nil {
 		// Everything this body reaches, a node expression included, starts
 		// from this depth, not from 1.

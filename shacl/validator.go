@@ -122,6 +122,8 @@ func (p *Prepared) ValidateContext(goctx context.Context) (ValidationReport, err
 	if err := finished(goctx, ctx); err != nil {
 		return ValidationReport{}, err
 	}
+	// A run that spent its work budget never conforms, wherever it ran out.
+	allResults = withWorkViolation(allResults, ctx.guard)
 
 	orderResults(allResults)
 
@@ -167,6 +169,9 @@ func validateShapeOnNode(ctx *evalContext, s *Shape, focusNode Term) []Validatio
 	if s.IsProperty && s.Path != nil {
 		return validatePropertyShape(ctx, s, focusNode)
 	}
+	if !ctx.sharedGuard().spend(1) {
+		return ctx.workViolation(s, focusNode)
+	}
 	if stop, results := ctx.tooDeep(s, focusNode); stop {
 		return results
 	}
@@ -201,6 +206,9 @@ func validateShapeOnNode(ctx *evalContext, s *Shape, focusNode Term) []Validatio
 }
 
 func validatePropertyShape(ctx *evalContext, s *Shape, focusNode Term) []ValidationResult {
+	if !ctx.sharedGuard().spend(1) {
+		return ctx.workViolation(s, focusNode)
+	}
 	if stop, results := ctx.tooDeep(s, focusNode); stop {
 		return results
 	}
@@ -214,6 +222,9 @@ func validatePropertyShape(ctx *evalContext, s *Shape, focusNode Term) []Validat
 
 	var results []ValidationResult
 	valueNodes := propertyValueNodes(ctx, s, focusNode)
+	if len(valueNodes) > 1 && !ctx.guard.spend(len(valueNodes)-1) {
+		return ctx.workViolation(s, focusNode)
+	}
 
 	quick := ctx.guard.quick
 	for _, c := range s.Constraints {
@@ -240,7 +251,7 @@ func validatePropertyShape(ctx *evalContext, s *Shape, focusNode Term) []Validat
 // output of sh:values, and when that set is still empty the output of
 // sh:defaultValue. Without sh:values and sh:defaultValue this is the path alone.
 func propertyValueNodes(ctx *evalContext, s *Shape, focusNode Term) []Term {
-	values := evalPath(ctx.dataGraph, s.Path, focusNode)
+	values := evalPathIn(ctx.sharedGuard(), ctx.dataGraph, s.Path, focusNode)
 	if !s.valuesNode.IsNone() {
 		values = addDistinct(values, evalValueExpr(ctx, s.Values, s.valuesNode, focusNode))
 	}
@@ -265,7 +276,7 @@ func evalValueExpr(ctx *evalContext, sp *SPARQLValues, node, focusNode Term) []T
 		af:          ctx.af,
 		guard:       ctx.sharedGuard(),
 	}
-	return parseExpressionFor(ctx, node).Eval(nCtx)
+	return evalLenient(nCtx, parseExpressionFor(ctx, node))
 }
 
 // addDistinct appends the terms of add that dst does not hold yet. The value
@@ -309,6 +320,9 @@ func evalSPARQLValues(ctx *evalContext, v *SPARQLValues, focusNode Term) []Term 
 	if err := checkPreBound(query, nil, initBindings); err != nil {
 		ctx.guard.fail(err)
 		ctx.reportMalformed(v, IRI(SH+"values"), err)
+		return nil
+	}
+	if !ctx.sharedGuard().spend(queryCost) {
 		return nil
 	}
 	rows, vars, err := executeSPARQLVars(ctx.goContext(), ctx.dataGraph, query, initBindings, nil, ctx.sparqlFuncs())

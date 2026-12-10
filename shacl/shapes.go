@@ -204,6 +204,16 @@ type recursionGuard struct {
 	// started past maxFunctionDepth.
 	fnDepthReported bool
 
+	// The work budget (budget.go). credit is what is left of the current
+	// chunk, chunks the chunks charged so far, workChunks the limit (0: the
+	// default). stopErr is set once the run must stop, because the budget is
+	// spent (workSpent) or the context is done.
+	credit     int
+	chunks     int
+	workChunks int
+	workSpent  bool
+	stopErr    error
+
 	// values is a stack of the one-element value-node slices that node
 	// shapes pass to their constraints (see pushSingle).
 	values []Term

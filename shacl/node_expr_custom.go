@@ -110,11 +110,18 @@ func (e *CustomNamedExpr) Evaluate(ctx *nodeExprContext) ([]Term, error) {
 	if err != nil {
 		return nil, err
 	}
+	// The arguments are evaluated by the body, once per shnex:arg, in the
+	// caller's scope: an argument that is a call of this function again makes
+	// the body's cost double at each level. The depth bound and the budget
+	// are what end that.
+	if err := ctx.enterCall(e.Function); err != nil {
+		return nil, err
+	}
+	defer ctx.sharedGuard().leaveCall()
 	inner := *ctx
 	inner.guard = ctx.sharedGuard()
 	inner.vars = nil
 	inner.args = e.Args
-	inner.depth++
 	return evalNodeExpr(&inner, body)
 }
 
@@ -148,11 +155,14 @@ func (e *CustomListExpr) Evaluate(ctx *nodeExprContext) ([]Term, error) {
 	for i, a := range args {
 		scope["#"+strconv.Itoa(i)] = &ConstantExpr{Value: a.node}
 	}
+	if err := ctx.enterCall(e.Function); err != nil {
+		return nil, err
+	}
+	defer ctx.sharedGuard().leaveCall()
 	inner := *ctx
 	inner.guard = ctx.sharedGuard()
 	inner.vars = nil
 	inner.args = scope
-	inner.depth++
 	out, err := evalNodeExpr(&inner, body)
 	if err != nil {
 		return nil, err
@@ -163,12 +173,39 @@ func (e *CustomListExpr) Evaluate(ctx *nodeExprContext) ([]Term, error) {
 	return out, nil
 }
 
-// customBody parses the body expression of a custom function, refusing to go
-// deeper than maxCustomDepth so that a function calling itself fails.
-func customBody(ctx *nodeExprContext, fn, body Term) (NodeExpr, error) {
-	if ctx.depth >= maxCustomDepth {
-		return nil, failf("custom node expression function %s is nested more than %d levels deep (does it call itself?)", fn, maxCustomDepth)
+// enterCall charges a call of the custom function fn to the run's budget and
+// moves the run one function level deeper (recursionGuard.fnDepth, the one
+// count shared with SPARQL and SHACL-AF functions), refusing to go past
+// maxFunctionDepth so that a function calling itself fails. A call that
+// succeeds must be paired with leaveCall.
+func (ctx *nodeExprContext) enterCall(fn Term) error {
+	g := ctx.sharedGuard()
+	if !g.spend(callCost) {
+		return g.workFailure()
 	}
+	if g.fnDepth >= maxFunctionDepth {
+		err := failf("function %s is nested more than %d levels deep (does it call itself?)", fn, maxFunctionDepth)
+		g.reportDepth(err)
+		return err
+	}
+	g.fnDepth++
+	return nil
+}
+
+func (g *recursionGuard) leaveCall() { g.fnDepth-- }
+
+// reportDepth tells the error handler, once per run, that functions nest past
+// maxFunctionDepth.
+func (g *recursionGuard) reportDepth(err error) {
+	if g.depthReported || g.cfg == nil {
+		return
+	}
+	g.depthReported = true
+	g.cfg.report(fmt.Errorf("%w: %w", ErrMaxDepth, err))
+}
+
+// customBody parses the body expression of a custom function.
+func customBody(ctx *nodeExprContext, fn, body Term) (NodeExpr, error) {
 	if body.IsNone() {
 		return nil, failf("custom node expression function %s has no sh:bodyExpression", fn)
 	}
@@ -206,6 +243,9 @@ func callCustomFunction(ctx *evalContext, iri string, args []Term) ([]Term, erro
 	// SPARQL query (see recursionGuard.fnDepth); a node expression that leads
 	// back into SPARQL, through a shape, carries the count with it.
 	g := ctx.sharedGuard()
+	if !g.spend(callCost) {
+		return nil, g.workFailure()
+	}
 	if g.fnDepth >= maxFunctionDepth {
 		err := failf("function %s is nested more than %d levels deep (does it call itself?)", fn.iri, maxFunctionDepth)
 		ctx.report(fmt.Errorf("%w: %w", ErrMaxDepth, err))
@@ -242,7 +282,6 @@ func callCustomFunction(ctx *evalContext, iri string, args []Term) ([]Term, erro
 		return nil, err
 	}
 	nctx.args = scope
-	nctx.depth++
 	out, err := evalNodeExpr(nctx, body)
 	if err != nil {
 		return nil, err

@@ -39,6 +39,9 @@ func (p *Prepared) Conforms(goctx context.Context, node, shape Term) (bool, erro
 		return false, fmt.Errorf("%w: %s", ErrUnknownShape, shape)
 	}
 	ok := nodeConforms(ctx, s, node)
+	if ctx.guard.workExhausted() {
+		ok = false // the verdict of a run that was cut short is not one
+	}
 	// A query the store failed on looks like "no match", which could turn a
 	// violation into conformance; check before trusting the verdict.
 	if err := finished(goctx, ctx); err != nil {

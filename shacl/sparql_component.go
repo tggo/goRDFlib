@@ -80,6 +80,9 @@ func (c *SPARQLComponentConstraint) evaluateASK(ctx *evalContext, shape *Shape, 
 		}
 		query := preBindQuery(queryTemplate, bindings)
 
+		if !ctx.sharedGuard().spend(queryCost) {
+			return ctx.workViolation(shape, focusNode)
+		}
 		askResult, err := executeSPARQLAsk(ctx.goContext(), ctx.dataGraph, query, initBindings, named, ctx.sparqlFuncs())
 		if err != nil {
 			ctx.guard.fail(err)
@@ -109,6 +112,9 @@ func (c *SPARQLComponentConstraint) evaluateSELECT(ctx *evalContext, shape *Shap
 	}
 	query := preBindQuery(queryTemplate, bindings)
 
+	if !ctx.sharedGuard().spend(queryCost) {
+		return ctx.workViolation(shape, focusNode)
+	}
 	rows, err := executeSPARQL(ctx.goContext(), ctx.dataGraph, query, initBindings, named, ctx.sparqlFuncs())
 	if err != nil {
 		ctx.guard.fail(err)

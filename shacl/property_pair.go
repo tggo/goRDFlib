@@ -117,7 +117,7 @@ func (c *PairPathConstraint) ComponentIRI() string {
 }
 
 func (c *PairPathConstraint) Evaluate(ctx *evalContext, shape *Shape, focusNode Term, valueNodes []Term) []ValidationResult {
-	otherValues := evalPath(ctx.dataGraph, c.OtherPath, focusNode)
+	otherValues := evalPathIn(ctx.sharedGuard(), ctx.dataGraph, c.OtherPath, focusNode)
 	switch c.Kind {
 	case "equals":
 		return evalPathEquals(shape, focusNode, valueNodes, otherValues, c.ComponentIRI())

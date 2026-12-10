@@ -58,7 +58,102 @@ func parsePath(g *Graph, node Term) *PropertyPath {
 	if illFormedStructure(g, node, !node.IsIRI()) {
 		return &PropertyPath{Kind: PathPredicate, Pred: node, Node: node}
 	}
-	return parsePathAt(g, node)
+	return simplifyPath(parsePathAt(g, node))
+}
+
+// simplifyPath rewrites p into an equal path that is cheaper to evaluate. The
+// evaluators walk a path once per start node, a closure once per node it
+// reaches, and an inverse of anything but a predicate by trying every node of
+// the graph, so a path of a few dozen nested operators costs the n-th power of
+// the data. Both of the rewrites below are identities of the relation the path
+// denotes, and with them every nesting that is a plain chain of operators
+// evaluates in time linear in its length:
+//
+//   - An inverse is pushed down to the predicates: (^^p) = p,
+//     ^(a/b) = ^b/^a, ^(a|b) = ^a|^b, and ^(a*), ^(a+), ^(a?) are (^a)*,
+//     (^a)+, (^a)?. What is left is an inverse of a predicate, a lookup.
+//   - A closure of a closure is one closure: * is "reflexive and transitive",
+//   - "transitive", ? "reflexive", and a nesting is reflexive if either is
+//     and transitive if either is, so (a*)+ = (a+)* = (a?)* = (a*)? = a* and
+//     (a+)? = (a?)+ = a*, while (a+)+ = a+ and (a?)? = a?.
+//
+// The result's Node is p's, which is what a violation reports as the path.
+// Sub-paths that are not rewritten are shared with p.
+func simplifyPath(p *PropertyPath) *PropertyPath {
+	out := simplifyAt(p)
+	if out == p {
+		return p
+	}
+	c := *out
+	c.Node = p.Node
+	return &c
+}
+
+func simplifyAt(p *PropertyPath) *PropertyPath {
+	if p == nil {
+		return nil
+	}
+	switch p.Kind {
+	case PathInverse:
+		return invertPath(simplifyAt(p.Sub), p.Node)
+	case PathSequence, PathAlternative:
+		elems := make([]*PropertyPath, len(p.Elements))
+		for i, e := range p.Elements {
+			elems[i] = simplifyAt(e)
+		}
+		return &PropertyPath{Kind: p.Kind, Elements: elems, Node: p.Node}
+	case PathZeroOrMore, PathOneOrMore, PathZeroOrOne:
+		return closePath(p.Kind, simplifyAt(p.Sub), p.Node)
+	}
+	return p
+}
+
+// invertPath returns the inverse of sub, which is already simplified, as a
+// path whose only inverses are over predicates.
+func invertPath(sub *PropertyPath, node Term) *PropertyPath {
+	if sub == nil {
+		return &PropertyPath{Kind: PathInverse, Node: node}
+	}
+	switch sub.Kind {
+	case PathInverse:
+		return sub.Sub // the inverse of a predicate, inverted again
+	case PathSequence:
+		elems := make([]*PropertyPath, len(sub.Elements))
+		for i, e := range sub.Elements {
+			elems[len(elems)-1-i] = invertPath(e, e.Node)
+		}
+		return &PropertyPath{Kind: PathSequence, Elements: elems, Node: node}
+	case PathAlternative:
+		elems := make([]*PropertyPath, len(sub.Elements))
+		for i, e := range sub.Elements {
+			elems[i] = invertPath(e, e.Node)
+		}
+		return &PropertyPath{Kind: PathAlternative, Elements: elems, Node: node}
+	case PathZeroOrMore, PathOneOrMore, PathZeroOrOne:
+		return &PropertyPath{Kind: sub.Kind, Sub: invertPath(sub.Sub, sub.Sub.Node), Node: node}
+	}
+	return &PropertyPath{Kind: PathInverse, Sub: sub, Node: node}
+}
+
+// closePath is the closure kind of sub, which is already simplified.
+func closePath(kind PathKind, sub *PropertyPath, node Term) *PropertyPath {
+	if sub != nil {
+		switch sub.Kind {
+		case PathZeroOrMore, PathOneOrMore, PathZeroOrOne:
+			reflexive := kind != PathOneOrMore || sub.Kind != PathOneOrMore
+			transitive := kind != PathZeroOrOne || sub.Kind != PathZeroOrOne
+			switch {
+			case reflexive && transitive:
+				kind = PathZeroOrMore
+			case transitive:
+				kind = PathOneOrMore
+			default:
+				kind = PathZeroOrOne
+			}
+			sub = sub.Sub
+		}
+	}
+	return &PropertyPath{Kind: kind, Sub: sub, Node: node}
 }
 
 // blankCycle reports whether node reaches itself through blank-node objects.
@@ -231,31 +326,44 @@ func parsePathAt(g *Graph, node Term) *PropertyPath {
 	return &PropertyPath{Kind: PathPredicate, Pred: node, Node: node}
 }
 
-// evalPath evaluates a property path starting from a focus node, returning all reachable values.
+// evalPath evaluates a property path starting from a focus node, returning all
+// reachable values. It spends no budget; a run uses evalPathIn.
 func evalPath(g *Graph, path *PropertyPath, focus Term) []Term {
-	if path == nil {
+	return evalPathIn(nil, g, path, focus)
+}
+
+// evalPathIn is evalPath for a run: each step it takes is charged to guard
+// (see spend), and a run that has stopped gets no values. A path is a tree, but
+// the tree is walked once per node of a closure and once per start node of a
+// sequence, so a deep one is as expensive as the data lets it be; simplifyPath
+// removes what can be removed, and the budget bounds the rest.
+func evalPathIn(guard *recursionGuard, g *Graph, path *PropertyPath, focus Term) []Term {
+	if path == nil || !guard.spend(1) {
 		return nil
 	}
 	switch path.Kind {
 	case PathPredicate:
 		return g.Objects(focus, path.Pred)
 	case PathInverse:
-		return evalInversePath(g, path.Sub, focus)
+		return evalInversePath(guard, g, path.Sub, focus)
 	case PathSequence:
-		return evalSequencePath(g, path.Elements, focus)
+		return evalSequencePath(guard, g, path.Elements, focus)
 	case PathAlternative:
-		return evalAlternativePath(g, path.Elements, focus)
+		return evalAlternativePath(guard, g, path.Elements, focus)
 	case PathZeroOrMore:
-		return transitiveClose(g, path.Sub, focus, true)
+		return transitiveClose(guard, g, path.Sub, focus, true)
 	case PathOneOrMore:
-		return transitiveClose(g, path.Sub, focus, false)
+		return transitiveClose(guard, g, path.Sub, focus, false)
 	case PathZeroOrOne:
-		return evalZeroOrOnePath(g, path.Sub, focus)
+		return evalZeroOrOnePath(guard, g, path.Sub, focus)
 	}
 	return nil
 }
 
-func evalInversePath(g *Graph, sub *PropertyPath, focus Term) []Term {
+// evalInversePath is the general inverse. simplifyPath leaves an inverse only
+// around a predicate, which is a lookup; this scan of every node of the graph
+// is for a path that was built by hand.
+func evalInversePath(guard *recursionGuard, g *Graph, sub *PropertyPath, focus Term) []Term {
 	if sub.Kind == PathPredicate {
 		return g.Subjects(sub.Pred, focus)
 	}
@@ -272,7 +380,7 @@ func evalInversePath(g *Graph, sub *PropertyPath, focus Term) []Term {
 	var result []Term
 	seen := make(map[string]bool)
 	for _, node := range candidates {
-		vals := evalPath(g, sub, node)
+		vals := evalPathIn(guard, g, sub, node)
 		for _, v := range vals {
 			key := node.TermKey()
 			if v.Equal(focus) && !seen[key] {
@@ -284,13 +392,13 @@ func evalInversePath(g *Graph, sub *PropertyPath, focus Term) []Term {
 	return result
 }
 
-func evalSequencePath(g *Graph, elements []*PropertyPath, focus Term) []Term {
+func evalSequencePath(guard *recursionGuard, g *Graph, elements []*PropertyPath, focus Term) []Term {
 	current := []Term{focus}
 	for _, elem := range elements {
 		var next []Term
 		seen := make(map[string]bool)
 		for _, node := range current {
-			for _, v := range evalPath(g, elem, node) {
+			for _, v := range evalPathIn(guard, g, elem, node) {
 				key := v.TermKey()
 				if !seen[key] {
 					seen[key] = true
@@ -303,11 +411,11 @@ func evalSequencePath(g *Graph, elements []*PropertyPath, focus Term) []Term {
 	return current
 }
 
-func evalAlternativePath(g *Graph, elements []*PropertyPath, focus Term) []Term {
+func evalAlternativePath(guard *recursionGuard, g *Graph, elements []*PropertyPath, focus Term) []Term {
 	var result []Term
 	seen := make(map[string]bool)
 	for _, elem := range elements {
-		for _, v := range evalPath(g, elem, focus) {
+		for _, v := range evalPathIn(guard, g, elem, focus) {
 			key := v.TermKey()
 			if !seen[key] {
 				seen[key] = true
@@ -321,7 +429,7 @@ func evalAlternativePath(g *Graph, elements []*PropertyPath, focus Term) []Term 
 // transitiveClose performs BFS over a path. If includeSelf is true, the focus node
 // is included in the result (zero-or-more). Otherwise only nodes reachable via one
 // or more steps are included (one-or-more).
-func transitiveClose(g *Graph, sub *PropertyPath, focus Term, includeSelf bool) []Term {
+func transitiveClose(guard *recursionGuard, g *Graph, sub *PropertyPath, focus Term, includeSelf bool) []Term {
 	visited := make(map[string]bool)
 	var result []Term
 	var queue []Term
@@ -334,7 +442,7 @@ func transitiveClose(g *Graph, sub *PropertyPath, focus Term, includeSelf bool) 
 		// Seed with first step only. The focus is not pre-marked: a self-loop
 		// or a cycle back to it reaches it in one or more steps, so it belongs
 		// in the result.
-		for _, v := range evalPath(g, sub, focus) {
+		for _, v := range evalPathIn(guard, g, sub, focus) {
 			key := v.TermKey()
 			if !visited[key] {
 				visited[key] = true
@@ -347,7 +455,7 @@ func transitiveClose(g *Graph, sub *PropertyPath, focus Term, includeSelf bool) 
 	for len(queue) > 0 {
 		node := queue[0]
 		queue = queue[1:]
-		for _, v := range evalPath(g, sub, node) {
+		for _, v := range evalPathIn(guard, g, sub, node) {
 			key := v.TermKey()
 			if !visited[key] {
 				visited[key] = true
@@ -359,10 +467,10 @@ func transitiveClose(g *Graph, sub *PropertyPath, focus Term, includeSelf bool) 
 	return result
 }
 
-func evalZeroOrOnePath(g *Graph, sub *PropertyPath, focus Term) []Term {
+func evalZeroOrOnePath(guard *recursionGuard, g *Graph, sub *PropertyPath, focus Term) []Term {
 	result := []Term{focus}
 	seen := map[string]bool{focus.TermKey(): true}
-	for _, v := range evalPath(g, sub, focus) {
+	for _, v := range evalPathIn(guard, g, sub, focus) {
 		key := v.TermKey()
 		if !seen[key] {
 			seen[key] = true

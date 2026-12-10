@@ -76,7 +76,7 @@ func (c *SubsetOfConstraint) ComponentIRI() string {
 }
 
 func (c *SubsetOfConstraint) Evaluate(ctx *evalContext, shape *Shape, focusNode Term, valueNodes []Term) []ValidationResult {
-	otherValues := evalPath(ctx.dataGraph, c.OtherPath, focusNode)
+	otherValues := evalPathIn(ctx.sharedGuard(), ctx.dataGraph, c.OtherPath, focusNode)
 	var results []ValidationResult
 	for _, vn := range valueNodes {
 		if !containsTerm(otherValues, vn) {

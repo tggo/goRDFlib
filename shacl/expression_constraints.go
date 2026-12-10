@@ -1,5 +1,7 @@
 package shacl
 
+import "errors"
+
 // ExpressionConstraint implements sh:expression.
 //
 // SHACL 1.2 node expressions: the expression is evaluated once for each value
@@ -29,7 +31,7 @@ func (c *ExpressionConstraint) Evaluate(ctx *evalContext, shape *Shape, focusNod
 		guard:       ctx.sharedGuard(),
 	}
 	if isAFExpr(expr) {
-		if isTruthy(expr.Eval(nCtx)) {
+		if isTruthy(evalLenient(nCtx, expr)) {
 			return nil
 		}
 		r := makeResult(shape, focusNode, focusNode, c.ComponentIRI())
@@ -61,6 +63,9 @@ func (c *ExpressionConstraint) Evaluate(ctx *evalContext, shape *Shape, focusNod
 // expressionFailed records the failure of a node expression of a constraint:
 // the run returns it instead of a report, and the error handler sees it.
 func (ctx *evalContext) expressionFailed(err error) {
+	if errors.Is(err, ErrWorkLimit) {
+		return // reported once, when the budget ran out; the report carries a violation
+	}
 	ctx.sharedGuard().fail(err)
 	ctx.report(err)
 }

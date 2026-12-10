@@ -425,7 +425,7 @@ func TestTransitiveClose_ZeroOrMore(t *testing.T) {
 		ex:c ex:knows ex:d .
 	`)
 	sub := &PropertyPath{Kind: PathPredicate, Pred: IRI(ex + "knows")}
-	got := transitiveClose(g, sub, IRI(ex+"a"), true)
+	got := transitiveClose(nil, g, sub, IRI(ex+"a"), true)
 	// includeSelf=true -> a, b, c, d
 	assertTermValues(t, got, []string{ex + "a", ex + "b", ex + "c", ex + "d"})
 }
@@ -439,7 +439,7 @@ func TestTransitiveClose_OneOrMore(t *testing.T) {
 		ex:c ex:knows ex:d .
 	`)
 	sub := &PropertyPath{Kind: PathPredicate, Pred: IRI(ex + "knows")}
-	got := transitiveClose(g, sub, IRI(ex+"a"), false)
+	got := transitiveClose(nil, g, sub, IRI(ex+"a"), false)
 	// includeSelf=false -> b, c, d (not a)
 	assertTermValues(t, got, []string{ex + "b", ex + "c", ex + "d"})
 }
@@ -456,11 +456,11 @@ func TestTransitiveClose_Cycle(t *testing.T) {
 	sub := &PropertyPath{Kind: PathPredicate, Pred: IRI(ex + "knows")}
 
 	// zeroOrMore: should include all three plus self (self is a, already in cycle)
-	got := transitiveClose(g, sub, IRI(ex+"a"), true)
+	got := transitiveClose(nil, g, sub, IRI(ex+"a"), true)
 	assertTermValues(t, got, []string{ex + "a", ex + "b", ex + "c"})
 
 	// oneOrMore: c->a reaches a in three steps, so a is in the result (RDFLIB-34)
-	got = transitiveClose(g, sub, IRI(ex+"a"), false)
+	got = transitiveClose(nil, g, sub, IRI(ex+"a"), false)
 	assertTermValues(t, got, []string{ex + "a", ex + "b", ex + "c"})
 }
 
@@ -473,11 +473,11 @@ func TestTransitiveClose_NoEdges(t *testing.T) {
 	sub := &PropertyPath{Kind: PathPredicate, Pred: IRI(ex + "knows")}
 
 	// zeroOrMore with no outgoing edges: just self
-	got := transitiveClose(g, sub, IRI(ex+"a"), true)
+	got := transitiveClose(nil, g, sub, IRI(ex+"a"), true)
 	assertTermValues(t, got, []string{ex + "a"})
 
 	// oneOrMore with no outgoing edges: empty
-	got = transitiveClose(g, sub, IRI(ex+"a"), false)
+	got = transitiveClose(nil, g, sub, IRI(ex+"a"), false)
 	if len(got) != 0 {
 		t.Fatalf("expected empty, got %v", termValues(got))
 	}
@@ -494,7 +494,7 @@ func TestTransitiveClose_Diamond(t *testing.T) {
 		ex:c ex:p ex:d .
 	`)
 	sub := &PropertyPath{Kind: PathPredicate, Pred: IRI(ex + "p")}
-	got := transitiveClose(g, sub, IRI(ex+"a"), false)
+	got := transitiveClose(nil, g, sub, IRI(ex+"a"), false)
 	// d should appear once despite two paths
 	assertTermValues(t, got, []string{ex + "b", ex + "c", ex + "d"})
 }
@@ -511,7 +511,7 @@ func TestEvalZeroOrOnePath(t *testing.T) {
 		ex:a ex:knows ex:c .
 	`)
 	sub := &PropertyPath{Kind: PathPredicate, Pred: IRI(ex + "knows")}
-	got := evalZeroOrOnePath(g, sub, IRI(ex+"a"))
+	got := evalZeroOrOnePath(nil, g, sub, IRI(ex+"a"))
 	// self + one step: a, b, c
 	assertTermValues(t, got, []string{ex + "a", ex + "b", ex + "c"})
 }
@@ -525,7 +525,7 @@ func TestEvalZeroOrOnePath_SelfInResult(t *testing.T) {
 		ex:a ex:knows ex:b .
 	`)
 	sub := &PropertyPath{Kind: PathPredicate, Pred: IRI(ex + "knows")}
-	got := evalZeroOrOnePath(g, sub, IRI(ex+"a"))
+	got := evalZeroOrOnePath(nil, g, sub, IRI(ex+"a"))
 	assertTermValues(t, got, []string{ex + "a", ex + "b"})
 }
 
@@ -536,7 +536,7 @@ func TestEvalZeroOrOnePath_NoEdges(t *testing.T) {
 		ex:a ex:other ex:b .
 	`)
 	sub := &PropertyPath{Kind: PathPredicate, Pred: IRI(ex + "knows")}
-	got := evalZeroOrOnePath(g, sub, IRI(ex+"a"))
+	got := evalZeroOrOnePath(nil, g, sub, IRI(ex+"a"))
 	// Just self
 	assertTermValues(t, got, []string{ex + "a"})
 }
