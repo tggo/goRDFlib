@@ -1,6 +1,7 @@
 package sparql
 
 import (
+	"errors"
 	"strings"
 
 	rdflibgo "github.com/tggo/goRDFlib"
@@ -72,8 +73,9 @@ func (gj *graphJoin) joinOnce(j *joinSide) bool {
 
 // estimateGraphSolutions sums, over the named graphs, the count of the most
 // selective required triple pattern of gp's inner pattern, or returns -2 when
-// a graph cannot count or a count fails (the caller keeps substituting; a
-// failure that matters is met again by the evaluation itself).
+// a graph cannot count (no CardinalityStore, or ErrCardinalityUnknown: the
+// caller keeps substituting). A store failure also fails the query (ec.fail):
+// the evaluation does not always meet it again.
 func estimateGraphSolutions(ec *evalCtx, gp *GraphPattern, prefixes map[string]string, namedGraphs map[string]*rdflibgo.Graph) int {
 	var patterns []rdflibgo.TriplePattern
 	if probe := newGraphProbe(ec, gp.Pattern, nil, prefixes, len(namedGraphs)); probe != nil {
@@ -93,7 +95,10 @@ func estimateGraphSolutions(ec *evalCtx, gp *GraphPattern, prefixes map[string]s
 		least := -1
 		for _, pat := range patterns {
 			n, err := cs.Cardinality(ec.context(), pat, g.Identifier())
-			if err != nil { // ErrCardinalityUnknown included: no estimate
+			if err != nil && !errors.Is(err, store.ErrCardinalityUnknown) {
+				ec.fail(err) // a store failure fails the query, never only the estimate
+			}
+			if err != nil {
 				return -2
 			}
 			if least < 0 || n < least {

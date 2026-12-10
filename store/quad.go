@@ -330,6 +330,8 @@ func (q *QuadStore) Count(ctx context.Context, pattern term.TriplePattern, graph
 	return n, nil
 }
 
+var _ CardinalityStore = (*QuadStore)(nil)
+
 // Cardinality implements CardinalityStore for UnionGraph, whose counts are
 // index sizes. Any other graph is ErrCardinalityUnknown: the SPARQL planner
 // then probes it (issue #97: with every pattern of the union over the probe

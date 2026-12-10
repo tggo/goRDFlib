@@ -24,7 +24,11 @@ type disjointHarness struct {
 }
 
 func newDisjointHarness() *disjointHarness {
-	u := newOverlayStore(store.NewMemoryStore(), store.NewMemoryStore(), false).(*disjointUnion)
+	return newDisjointHarnessOver(store.NewMemoryStore())
+}
+
+func newDisjointHarnessOver(base store.Store) *disjointHarness {
+	u := newOverlayStore(base, store.NewMemoryStore(), false).(*disjointUnion)
 	return &disjointHarness{disjointUnion: u}
 }
 
@@ -94,6 +98,15 @@ func (h *disjointHarness) Bind(ctx context.Context, prefix string, ns term.URIRe
 func TestOverlayStoreConformance(t *testing.T) {
 	storetest.Run(t, storetest.Config{
 		New: func(t *testing.T) store.Store { return newDisjointHarness() },
+	})
+}
+
+// A QuadStore base counts only its UnionGraph and declines every other
+// graph. Count must still answer for them (it used to return
+// store.ErrCardinalityUnknown, failing a SHACL COUNT over such a graph).
+func TestOverlayStoreOverQuadStoreConformance(t *testing.T) {
+	storetest.Run(t, storetest.Config{
+		New: func(t *testing.T) store.Store { return newDisjointHarnessOver(store.NewQuadStore()) },
 	})
 }
 

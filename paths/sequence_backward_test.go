@@ -180,23 +180,43 @@ func (decliningCardinalityStore) Cardinality(context.Context, term.TriplePattern
 	return 0, store.ErrCardinalityUnknown
 }
 
+// objectDecliningStore counts a pattern with an unbound object and declines
+// one with a bound object, the backward count of backwardFrom.
+type objectDecliningStore struct {
+	*store.MemoryStore
+}
+
+func (s objectDecliningStore) Cardinality(ctx context.Context, p term.TriplePattern, g term.Term) (int, error) {
+	if p.Object != nil {
+		return 0, store.ErrCardinalityUnknown
+	}
+	return s.MemoryStore.Cardinality(ctx, p, g)
+}
+
 // A declined count is no error: the sequence walks back and finds the pair.
 func TestSequenceWithBoundObjectWhenCountDeclined(t *testing.T) {
 	ctx := t.Context()
-	g := graph.NewGraph(graph.WithStore(&decliningCardinalityStore{store.NewMemoryStore()}))
-	u := func(s string) term.URIRef { return term.NewURIRefUnsafe("urn:" + s) }
-	g.Add(ctx, u("y"), u("a"), u("m"))
-	g.Add(ctx, u("m"), u("b"), u("z"))
-	n := 0
-	for pair, err := range Sequence(AsPath(u("a")), AsPath(u("b"))).Eval(ctx, g, nil, u("z")) {
-		if err != nil {
-			t.Fatalf("declined count reported as %v", err)
-		}
-		if pair.First == term.Term(u("y")) {
-			n++
-		}
-	}
-	if n != 1 {
-		t.Fatalf("got %d pairs from urn:y, want 1", n)
+	for name, st := range map[string]store.Store{
+		"forward count declined":  &decliningCardinalityStore{store.NewMemoryStore()},
+		"backward count declined": objectDecliningStore{store.NewMemoryStore()},
+	} {
+		t.Run(name, func(t *testing.T) {
+			g := graph.NewGraph(graph.WithStore(st))
+			u := func(s string) term.URIRef { return term.NewURIRefUnsafe("urn:" + s) }
+			g.Add(ctx, u("y"), u("a"), u("m"))
+			g.Add(ctx, u("m"), u("b"), u("z"))
+			n := 0
+			for pair, err := range Sequence(AsPath(u("a")), AsPath(u("b"))).Eval(ctx, g, nil, u("z")) {
+				if err != nil {
+					t.Fatalf("declined count reported as %v", err)
+				}
+				if pair.First == term.Term(u("y")) {
+					n++
+				}
+			}
+			if n != 1 {
+				t.Fatalf("got %d pairs from urn:y, want 1", n)
+			}
+		})
 	}
 }

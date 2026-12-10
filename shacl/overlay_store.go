@@ -2,6 +2,7 @@ package shacl
 
 import (
 	"context"
+	"errors"
 
 	"github.com/tggo/goRDFlib/store"
 	"github.com/tggo/goRDFlib/term"
@@ -83,16 +84,28 @@ func (d *disjointUnion) Cardinality(ctx context.Context, pattern term.TriplePatt
 		return 0, err
 	}
 	b, err := d.baseCard.Cardinality(ctx, pattern, graph)
-	if err != nil || d.empty {
-		return b, err
+	if err != nil {
+		return 0, err // store.ErrCardinalityUnknown included: the caller counts another way
+	}
+	if d.empty {
+		return b, nil
 	}
 	o, err := d.overCard.Cardinality(ctx, pattern, graph)
-	return b + o, err
+	if err != nil {
+		return 0, err
+	}
+	return b + o, nil
 }
 
-// Count is Cardinality: both layers count from their indexes.
+// Count is Cardinality when both layers count from their indexes. A layer
+// that declines (a QuadStore outside its UnionGraph) is counted by the
+// UnionStore instead: Count, unlike Cardinality, must answer.
 func (d *disjointUnion) Count(ctx context.Context, pattern term.TriplePattern, graph term.Term) (int, error) {
-	return d.Cardinality(ctx, pattern, graph)
+	n, err := d.Cardinality(ctx, pattern, graph)
+	if errors.Is(err, store.ErrCardinalityUnknown) {
+		return d.UnionStore.Count(ctx, pattern, graph)
+	}
+	return n, err
 }
 
 // TriplesWithLimit applies offset and limit to Triples.

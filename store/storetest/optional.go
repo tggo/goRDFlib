@@ -304,7 +304,7 @@ func testCardinality(t *testing.T, cfg Config) {
 				continue // declining is allowed; a wrong number is not
 			}
 			if err != nil || got != want {
-				t.Errorf("%s: Cardinality = %d, Triples yielded %d", sh.name, got, want)
+				t.Errorf("%s: Cardinality = (%d, %v), Triples yielded %d", sh.name, got, err, want)
 			}
 		}
 	}
@@ -364,8 +364,8 @@ func testCardinality(t *testing.T, cfg Config) {
 						continue
 					}
 					if err != nil || got != want {
-						t.Errorf("%s, context %v, %s: Cardinality = %d, Triples yielded %d",
-							what, ctx, sh.name, got, want)
+						t.Errorf("%s, context %v, %s: Cardinality = (%d, %v), Triples yielded %d",
+							what, ctx, sh.name, got, err, want)
 					}
 				}
 			}
@@ -385,14 +385,14 @@ func testCardinality(t *testing.T, cfg Config) {
 			{Graph2, pattern(nil, nil, nil), 1},
 			{Graph3, pattern(nil, nil, nil), 0},
 		} {
-			if got, err := c.Cardinality(t.Context(), tc.pat, tc.ctx); !errors.Is(err, store.ErrCardinalityUnknown) && got != tc.want {
-				t.Errorf("context %v: Cardinality = %d, want %d", tc.ctx, got, tc.want)
+			if got, err := c.Cardinality(t.Context(), tc.pat, tc.ctx); !errors.Is(err, store.ErrCardinalityUnknown) && (err != nil || got != tc.want) {
+				t.Errorf("context %v: Cardinality = (%d, %v), want %d", tc.ctx, got, err, tc.want)
 			}
 		}
 
 		s.Remove(t.Context(), pattern(nil, pred(Knows), nil), Graph1)
 		checkIn(t, "after Remove in graph1")
-		if got, err := c.Cardinality(t.Context(), pattern(nil, pred(Knows), nil), nil); !errors.Is(err, store.ErrCardinalityUnknown) && got != 3 {
+		if got, err := c.Cardinality(t.Context(), pattern(nil, pred(Knows), nil), nil); !errors.Is(err, store.ErrCardinalityUnknown) && (err != nil || got != 3) {
 			t.Errorf("Remove in graph1 changed the default graph's count to %d, want 3", got)
 		}
 		s.Set(t.Context(), triple(Alice, Knows, Dave), Graph2)

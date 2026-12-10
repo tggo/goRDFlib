@@ -114,8 +114,10 @@ The `store.Store` interface (13 methods) has four in-repo implementations plus o
   answers only for UnionGraph (index sizes) and returns
   `store.ErrCardinalityUnknown` for any other graph (the contract forbids
   cost growing with matches). Every caller of `Cardinality` (planner, graph
-  probe, graph join, paths `backwardFrom`) treats that as "count another
-  way". Without union counts a badly written BGP over the union kept its
+  probe, graph join, paths `backwardFrom`, shacl `disjointUnion`) treats
+  that as "count another way"; any other error still fails the query.
+  `disjointUnion.Count` falls back to the UnionStore's count, because
+  `Count` must answer (`TestOverlayStoreOverQuadStoreConformance`). Without union counts a badly written BGP over the union kept its
   order (every pattern over the probe limit): 6 ms -> 449 ms in the
   reporter's catalog. Guard: `TestUnionGraphPlansFromCounts`.
 - Every graph shares one lock (MemoryStore too): writing to the store
@@ -883,7 +885,7 @@ The `store.Store` interface (13 methods) has four in-repo implementations plus o
 - `evalBGP` plans, `evalBGPInOrder` runs the nested loops. Recursion must stay
   in `evalBGPInOrder`, or every partial solution re-plans the rest of the BGP.
 - A `store.CardinalityStore` (MemoryStore) gives exact counts from index sizes
-  and is never probed (`TestOrderBGP_CardinalityStoreIsNotProbed`). Its
+  and is never probed (`TestOrderBGP_CardinalityStoreIsNotProbed`), except for a pattern it declines with `store.ErrCardinalityUnknown`. Its
   conformance section checks Cardinality against Triples after
   Remove/Set/duplicates; MemoryStore keeps a per-predicate counter for `(?, p, ?)`.
   Planner tests run on both paths via `forEachPlannerStore`.

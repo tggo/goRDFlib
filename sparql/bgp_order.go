@@ -23,7 +23,8 @@ import (
 //
 // The planner is greedy and statistics-free. A store that implements
 // store.CardinalityStore gives exact match counts from its indexes and is not
-// probed. Any other store has each pattern probed with its constants and
+// probed, except for a pattern it declines (store.ErrCardinalityUnknown, as a
+// QuadStore does outside its UnionGraph). Any other store has each pattern probed with its constants and
 // pre-bound variables filled in, and the probe stops early. Probing is the planner's whole cost, and on MemoryStore a
 // counted match costs about as much as an evaluated one, so the probes have to
 // stay far smaller than a selective query:
@@ -246,7 +247,7 @@ func newBGPCandidate(tp Triple, bindings map[string]rdflibgo.Term, prefixes map[
 }
 
 // probeCandidates fills in count and capped for every candidate that needs
-// one: exactly from a CardinalityStore, otherwise by probing in the rounds
+// one: exactly from a CardinalityStore that answers, otherwise by probing in the rounds
 // described at the top of the file. Paths with a known endpoint are probed
 // last (probePaths).
 //

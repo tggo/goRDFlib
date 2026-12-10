@@ -121,3 +121,23 @@ func TestGraphProbeLookupsAreBounded(t *testing.T) {
 		t.Errorf("rows differ with the probe on: %v vs %v", on, off)
 	}
 }
+
+// A count that fails while estimating a GRAPH ?g join side fails the query:
+// here the evaluation never counts again (one pattern, no probe), so an
+// estimate that swallowed the error answered as if the store were healthy.
+func TestGraphJoinEstimatePassesStoreErrors(t *testing.T) {
+	ms := store.NewMemoryStore()
+	ex := func(s string) term.URIRef { return term.NewURIRefUnsafe("http://example.org/" + s) }
+	ms.Add(t.Context(), term.Triple{Subject: ex("s"), Predicate: ex("p"), Object: ex("o")}, nil)
+	pq, err := Parse(`SELECT ?g ?s WHERE { VALUES ?g { <http://example.org/g1> } GRAPH ?g { ?s ?p ?o } }`)
+	if err != nil {
+		t.Fatal(err)
+	}
+	pq.NamedGraphs = map[string]*graph.Graph{
+		"http://example.org/g1": graph.NewGraph(graph.WithStore(failingCounter{ms, storetest.ErrInjected})),
+	}
+	res, err := EvalQueryContext(t.Context(), graph.NewGraph(), pq, nil)
+	if !errors.Is(err, storetest.ErrInjected) {
+		t.Fatalf("got %v (%d rows), want the store's error", err, len(res.Bindings))
+	}
+}
