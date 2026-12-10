@@ -51,7 +51,7 @@ func evalFuncWithGraph(ec *evalCtx, name string, args []Expr, bindings map[strin
 				if !exists && ec != nil {
 					_, exists = ec.pre[v.Name]
 				}
-				return rdflibgo.NewLiteral(exists)
+				return boolTerm(exists)
 			}
 		}
 		return nil
@@ -85,7 +85,8 @@ func evalFuncWithGraph(ec *evalCtx, name string, args []Expr, bindings map[strin
 		return evalNullary(name, prefixes)
 	}
 
-	vals := make([]rdflibgo.Term, len(args))
+	vals, base := ec.argSlots(len(args))
+	defer ec.releaseArgs(vals, base)
 	for i, a := range args {
 		v := evalArg(a)
 		if v == nil {

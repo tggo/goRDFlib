@@ -928,6 +928,11 @@ The `store.Store` interface (13 methods) has four in-repo implementations plus o
   streamed, so a rejected row is never copied. Toggle `offBorrowedRows`.
   A new consumer that stores a yielded row without `keepRow` corrupts
   results silently (the differential test fails in hundreds of places).
+- Built-in function arguments go into a stack on `evalCtx`
+  (`sparql/arg_slots.go`, toggle `offArgSlots`); a built-in must not keep
+  its argument slice. Boolean results are `boolTerm`, never `NewLiteral(bool)`.
+  String FILTER over 100k literals after #98: 72 -> 51 ms, 2.1M -> 0.8M
+  allocations. What is left per row is boxing a `Literal` into a `Term`.
 - `Literal` caches its key (`literalKey`, one allocation, held to `"L:"+N3`
   by `FuzzLiteralKey`); an unescaped lexical form is a substring of it, so a
   large WKT literal is held once. A multi-line one is still held twice (the

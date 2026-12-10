@@ -747,10 +747,10 @@ func resolveTermRef(s string, prefixes map[string]string) rdflibgo.Term {
 		return parseLiteralWithPrefixes(s, prefixes)
 	}
 	if s == "true" {
-		return rdflibgo.NewLiteral(true)
+		return boolTerm(true)
 	}
 	if s == "false" {
-		return rdflibgo.NewLiteral(false)
+		return boolTerm(false)
 	}
 	// Numeric
 	if len(s) > 0 && (s[0] >= '0' && s[0] <= '9' || s[0] == '+' || s[0] == '-') {
@@ -1739,10 +1739,10 @@ func resolvePatternTerm(s string, bindings map[string]rdflibgo.Term, prefixes ma
 		return rdflibgo.NewURIRefUnsafe(resolveIRI(s[1:len(s)-1], prefixes))
 	}
 	if s == "true" {
-		return rdflibgo.NewLiteral(true)
+		return boolTerm(true)
 	}
 	if s == "false" {
-		return rdflibgo.NewLiteral(false)
+		return boolTerm(false)
 	}
 	if strings.HasPrefix(s, "\"") || strings.HasPrefix(s, "'") {
 		return parseLiteralWithPrefixes(s, prefixes)

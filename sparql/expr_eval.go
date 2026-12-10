@@ -54,7 +54,7 @@ func evalExprWithGraph(ec *evalCtx, expr Expr, bindings map[string]rdflibgo.Term
 		if e.Not {
 			exists = !exists
 		}
-		return rdflibgo.NewLiteral(exists)
+		return boolTerm(exists)
 	}
 	return nil
 }

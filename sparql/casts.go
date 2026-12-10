@@ -37,9 +37,9 @@ func castXSD(name string, val rdflibgo.Term) rdflibgo.Term {
 		// String/plain literal
 		switch strings.ToLower(s) {
 		case "true", "1":
-			return rdflibgo.NewLiteral(true)
+			return boolTerm(true)
 		case "false", "0":
-			return rdflibgo.NewLiteral(false)
+			return boolTerm(false)
 		default:
 			return nil // can't cast arbitrary string to boolean
 		}

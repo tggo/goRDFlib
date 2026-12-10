@@ -44,6 +44,9 @@ const cancelCheckInterval = 1024
 // It is not safe for concurrent use: one evaluation runs on one goroutine.
 type evalCtx struct {
 	ctx context.Context
+	// args is the stack built-in function arguments are evaluated into
+	// (argSlots).
+	args []rdflibgo.Term
 	// done is ctx.Done(), nil when ctx can never be done.
 	done <-chan struct{}
 	// n counts calls to stop. It is the evaluation's work so far, for

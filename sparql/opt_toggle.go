@@ -11,7 +11,8 @@ package sparql
 // GRAPH pattern's required triples are missing from (graphProbe), and joining a
 // GRAPH ?g side evaluated once when substituting rows would cost more
 // (graphJoin), string function results without a cached key
-// (newStringLiteral), and BGP rows built in a reused map (borrowedRow). Tests turn them off
+// (newStringLiteral), BGP rows built in a reused map (borrowedRow), and built-in arguments
+// on a stack (argSlots). Tests turn them off
 // to compare an optimised evaluation with the plain one
 // (TestOptimisationsDoNotChangeAnswers); nothing else writes them, so they are
 // read without synchronisation and must only be changed by a test that runs
@@ -32,7 +33,14 @@ var (
 	// offBorrowedRows gives every BGP row its own map and materializes the
 	// rows under a FILTER (borrowed_row.go).
 	offBorrowedRows bool
+	// offArgSlots allocates every built-in call's argument slice
+	// (arg_slots.go).
+	offArgSlots bool
 )
+
+// argSlotsHook, when set, is called for every built-in call whose
+// arguments go into the evaluation's argument stack (argSlots).
+var argSlotsHook func()
 
 // borrowedRowHook, when set, is called for every BGP row built in a reused
 // working map (borrowedRow).

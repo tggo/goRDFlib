@@ -31,7 +31,7 @@ func evalBinaryOp(op string, left, right rdflibgo.Term) rdflibgo.Term {
 		}
 		if c == cmpUnordered {
 			// NaN compares false with everything (XPath op:numeric-less-than).
-			return rdflibgo.NewLiteral(false)
+			return boolTerm(false)
 		}
 		switch op {
 		case "<":
@@ -58,18 +58,18 @@ func logicalOp(op string, left, right rdflibgo.Term) rdflibgo.Term {
 	r, rok := ebv(right)
 	if op == "||" {
 		if (lok && l) || (rok && r) {
-			return rdflibgo.NewLiteral(true)
+			return boolTerm(true)
 		}
 		if lok && rok {
-			return rdflibgo.NewLiteral(false)
+			return boolTerm(false)
 		}
 		return nil
 	}
 	if (lok && !l) || (rok && !r) {
-		return rdflibgo.NewLiteral(false)
+		return boolTerm(false)
 	}
 	if lok && rok {
-		return rdflibgo.NewLiteral(true)
+		return boolTerm(true)
 	}
 	return nil
 }
@@ -93,7 +93,7 @@ func evalUnaryOp(op string, arg rdflibgo.Term) rdflibgo.Term {
 		if !ok {
 			return nil
 		}
-		return rdflibgo.NewLiteral(!v)
+		return boolTerm(!v)
 	case "+":
 		// op:numeric-unary-plus (XPath F&O §6.2.6): the operand's value,
 		// in the base type it derives from.
