@@ -846,6 +846,13 @@ func evalPattern(ec *evalCtx, g *rdflibgo.Graph, pattern Pattern, prefixes map[s
 		return append(left, right...)
 
 	case *FilterPattern:
+		if !offBorrowedRows {
+			if _, ok := ec.mergeJoined(p.Pattern).(*BGP); ok {
+				// Streamed: a row the filter rejects is never copied out of
+				// the BGP's working row (borrowedRow).
+				return evalPatternUpTo(ec, g, p, prefixes, namedGraphs, -1)
+			}
+		}
 		inner := evalPattern(ec, g, p.Pattern, prefixes, namedGraphs)
 		var result []map[string]rdflibgo.Term
 		for _, b := range inner {
@@ -1499,7 +1506,7 @@ func evalBGPInOrder(ec *evalCtx, g *rdflibgo.Graph, triples []Triple, bindings m
 func collectBGPSolutions(ec *evalCtx, g *rdflibgo.Graph, triples []Triple, bindings map[string]rdflibgo.Term, prefixes map[string]string, limit int) []map[string]rdflibgo.Term {
 	var results []map[string]rdflibgo.Term
 	eachBGPSolution(ec, g, triples, bindings, prefixes, func(b map[string]rdflibgo.Term) bool {
-		results = append(results, b)
+		results = append(results, keepRow(b))
 		return limit <= 0 || len(results) < limit
 	})
 	return results
@@ -1567,6 +1574,7 @@ func eachBGPSolution(ec *evalCtx, g *rdflibgo.Graph, triples []Triple, bindings 
 	obj = oVal
 
 	cont := true
+	var scratch map[string]rdflibgo.Term // this level's row, reused per triple (borrowedRow)
 	g.Triples(ec.context(), subj, pred, obj)(func(t rdflibgo.Triple, err error) bool {
 		ec.fail(err)
 		// Checked per matched triple, not per solution: a pattern whose
@@ -1575,7 +1583,7 @@ func eachBGPSolution(ec *evalCtx, g *rdflibgo.Graph, triples []Triple, bindings 
 			cont = false
 			return false
 		}
-		nb := copyBindings(bindings)
+		nb := borrowedRow(&scratch, bindings)
 
 		if strings.HasPrefix(tp.Subject, "?") {
 			if !bindVar(nb, bindings, tp.Subject[1:], t.Subject) {
@@ -1657,6 +1665,7 @@ func eachPathSolution(ec *evalCtx, g *rdflibgo.Graph, tp Triple, rest []Triple, 
 	chk := newPathEndChecks(ec, tp, bindings, sVal, oVal, subj == nil, obj == nil)
 
 	cont := true
+	var scratch map[string]rdflibgo.Term // see eachBGPSolution
 	paths.EvalFrom(ec.context(), tp.PredicatePath, gg, subj, obj)(func(pair store.TermPair, err error) bool {
 		ec.fail(err)
 		if ec.stop() {
@@ -1692,9 +1701,9 @@ func eachPathSolution(ec *evalCtx, g *rdflibgo.Graph, tp Triple, rest []Triple, 
 		if chk != nil && chk.checkZero && term.TermKey(s) == term.TermKey(o) && !ec.zeroLengthMatches(g, tp, bindings, s, chk.constKeys, prefixes) {
 			return true
 		}
-		nb := copyBindings(bindings)
-		if matched != nil {
-			nb = matched
+		nb := matched
+		if nb == nil {
+			nb = borrowedRow(&scratch, bindings)
 		}
 
 		if strings.HasPrefix(tp.Subject, "?") {

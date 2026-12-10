@@ -921,6 +921,13 @@ The `store.Store` interface (13 methods) has four in-repo implementations plus o
   `Equal`/`TermKey`-identical to `NewLiteral`'s but **not `==`**: never
   compare terms with `==` or key a map by `Term`. MemoryStore keys it on
   insert (`Literal.Keyed`). Guard: `FuzzTransientLiteralMatchesNewLiteral`.
+- BGP rows are **borrowed** (#98, `sparql/borrowed_row.go`): one working map
+  per nesting level, overwritten per matched triple. A consumer of
+  `eachBGPSolution`/`eachSolution` that keeps a row copies it (`keepRow`);
+  one that only reads it during the call does not. A FILTER over a BGP is
+  streamed, so a rejected row is never copied. Toggle `offBorrowedRows`.
+  A new consumer that stores a yielded row without `keepRow` corrupts
+  results silently (the differential test fails in hundreds of places).
 - `Literal` caches its key (`literalKey`, one allocation, held to `"L:"+N3`
   by `FuzzLiteralKey`); an unescaped lexical form is a substring of it, so a
   large WKT literal is held once. A multi-line one is still held twice (the

@@ -10,8 +10,8 @@ package sparql
 // MINUS side evaluated once (rowIndex), and skipping the named graphs a
 // GRAPH pattern's required triples are missing from (graphProbe), and joining a
 // GRAPH ?g side evaluated once when substituting rows would cost more
-// (graphJoin), and string function results without a cached key
-// (newStringLiteral). Tests turn them off
+// (graphJoin), string function results without a cached key
+// (newStringLiteral), and BGP rows built in a reused map (borrowedRow). Tests turn them off
 // to compare an optimised evaluation with the plain one
 // (TestOptimisationsDoNotChangeAnswers); nothing else writes them, so they are
 // read without synchronisation and must only be changed by a test that runs
@@ -29,7 +29,14 @@ var (
 	// offTransientLiterals makes string functions build keyed literals
 	// (newStringLiteral) instead of transient ones.
 	offTransientLiterals bool
+	// offBorrowedRows gives every BGP row its own map and materializes the
+	// rows under a FILTER (borrowed_row.go).
+	offBorrowedRows bool
 )
+
+// borrowedRowHook, when set, is called for every BGP row built in a reused
+// working map (borrowedRow).
+var borrowedRowHook func()
 
 // transientLiteralHook, when set, is called for every string function
 // result built without a cached key (newStringLiteral).

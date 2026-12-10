@@ -76,18 +76,19 @@ func pushdownLimit(q *ParsedQuery) int {
 }
 
 // evalPatternUpTo is evalPattern for a caller that uses only the first limit
-// solutions (limit <= 0: all of them). Which solutions those are is
+// solutions (limit 0: all of them, through evalPattern; limit < 0: all of
+// them, streamed through eachSolution). Which solutions those are is
 // unspecified, as is the order of evalPattern's. It collects from
 // eachSolution, so `LIMIT 10` over a cross product stops after ten rows
 // instead of building the cross product first (issue #51).
 func evalPatternUpTo(ec *evalCtx, g *rdflibgo.Graph, pattern Pattern, prefixes map[string]string, namedGraphs map[string]*rdflibgo.Graph, limit int) []map[string]rdflibgo.Term {
-	if limit <= 0 {
+	if limit == 0 {
 		return evalPattern(ec, g, pattern, prefixes, namedGraphs)
 	}
 	var result []map[string]rdflibgo.Term
 	eachSolution(ec, g, pattern, prefixes, namedGraphs, func(b map[string]rdflibgo.Term) bool {
-		result = append(result, b)
-		return len(result) < limit
+		result = append(result, keepRow(b))
+		return limit < 0 || len(result) < limit
 	})
 	return result
 }
@@ -98,7 +99,9 @@ func evalPatternUpTo(ec *evalCtx, g *rdflibgo.Graph, pattern Pattern, prefixes m
 // so a consumer that stops early stops the whole nest. The right side of a
 // join or OPTIONAL is evaluated per left row, as evalPattern does, and every
 // other pattern is evaluated in full and then passed on. The solutions are the
-// ones evalPattern returns.
+// ones evalPattern returns. A row passed to yield is borrowed (borrowedRow):
+// it is valid only during the call, and a consumer that keeps it copies it
+// with keepRow.
 func eachSolution(ec *evalCtx, g *rdflibgo.Graph, pattern Pattern, prefixes map[string]string, namedGraphs map[string]*rdflibgo.Graph, yield func(map[string]rdflibgo.Term) bool) bool {
 	pattern = ec.mergeJoined(pattern) // a join of BGPs is one BGP (bgp_merge.go)
 	switch p := pattern.(type) {
