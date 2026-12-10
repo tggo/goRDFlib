@@ -116,17 +116,17 @@ func (ctx *evalContext) callSPARQLBody(goctx context.Context, fn *customFunction
 	if err := checkPreBound(query, nil, bindings); err != nil {
 		return nil, err
 	}
-	rows, err := executeSPARQL(goctx, ctx.dataGraph, query, bindings, nil, ctx.sparqlFuncsAt(depth+1))
+	rows, vars, err := executeSPARQLVars(goctx, ctx.dataGraph, query, bindings, nil, ctx.sparqlFuncsAt(depth+1))
 	if err != nil {
 		return nil, err
 	}
+	if len(vars) != 1 {
+		return nil, fmt.Errorf("the body of %s projects %d variables (%v); a function body needs exactly one", fn.iri, len(vars), vars)
+	}
 	var out []Term
 	for _, row := range rows {
-		for _, v := range row { // exactly one variable is projected
-			if !v.IsNone() {
-				out = append(out, v)
-			}
-			break
+		if v, ok := row[vars[0]]; ok && !v.IsNone() {
+			out = append(out, v)
 		}
 	}
 	return out, nil

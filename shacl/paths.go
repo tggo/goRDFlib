@@ -50,7 +50,51 @@ type PropertyPath struct {
 	Node     Term            // original RDF node (for complex path result reporting)
 }
 
+// parsePath parses the path at node. A path that reaches itself through blank
+// nodes (`_:p sh:inversePath _:p`) is ill-formed and has no finite meaning:
+// it parses as a bare predicate that matches nothing, and illFormedShapes
+// reports it. Recursing into it would overflow the stack, which is fatal.
 func parsePath(g *Graph, node Term) *PropertyPath {
+	if blankCycle(g, node) {
+		return &PropertyPath{Kind: PathPredicate, Pred: node, Node: node}
+	}
+	return parsePathAt(g, node)
+}
+
+// blankCycle reports whether node reaches itself through blank-node objects.
+// IRIs end the walk: a reference through an IRI is resolved at evaluation
+// time and bounded there (maxCustomDepth, the recursion guard).
+func blankCycle(g *Graph, node Term) bool {
+	const (
+		onStack = 1
+		done    = 2
+	)
+	state := map[string]int{}
+	var visit func(n Term) bool
+	visit = func(n Term) bool {
+		if !n.IsBlank() {
+			return false
+		}
+		k := n.String()
+		switch state[k] {
+		case onStack:
+			return true
+		case done:
+			return false
+		}
+		state[k] = onStack
+		for _, t := range g.All(&n, nil, nil) {
+			if visit(t.Object) {
+				return true
+			}
+		}
+		state[k] = done
+		return false
+	}
+	return visit(node)
+}
+
+func parsePathAt(g *Graph, node Term) *PropertyPath {
 	if node.IsIRI() {
 		return &PropertyPath{Kind: PathPredicate, Pred: node, Node: node}
 	}
@@ -62,35 +106,35 @@ func parsePath(g *Graph, node Term) *PropertyPath {
 		if len(items) > 0 {
 			paths := make([]*PropertyPath, len(items))
 			for i, item := range items {
-				paths[i] = parsePath(g, item)
+				paths[i] = parsePathAt(g, item)
 			}
 			return &PropertyPath{Kind: PathSequence, Elements: paths, Node: node}
 		}
 	}
 
 	if inv := g.Objects(node, IRI(SH+"inversePath")); len(inv) > 0 {
-		return &PropertyPath{Kind: PathInverse, Sub: parsePath(g, inv[0]), Node: node}
+		return &PropertyPath{Kind: PathInverse, Sub: parsePathAt(g, inv[0]), Node: node}
 	}
 
 	if alt := g.Objects(node, IRI(SH+"alternativePath")); len(alt) > 0 {
 		items := g.RDFList(alt[0])
 		paths := make([]*PropertyPath, len(items))
 		for i, item := range items {
-			paths[i] = parsePath(g, item)
+			paths[i] = parsePathAt(g, item)
 		}
 		return &PropertyPath{Kind: PathAlternative, Elements: paths, Node: node}
 	}
 
 	if zom := g.Objects(node, IRI(SH+"zeroOrMorePath")); len(zom) > 0 {
-		return &PropertyPath{Kind: PathZeroOrMore, Sub: parsePath(g, zom[0]), Node: node}
+		return &PropertyPath{Kind: PathZeroOrMore, Sub: parsePathAt(g, zom[0]), Node: node}
 	}
 
 	if oom := g.Objects(node, IRI(SH+"oneOrMorePath")); len(oom) > 0 {
-		return &PropertyPath{Kind: PathOneOrMore, Sub: parsePath(g, oom[0]), Node: node}
+		return &PropertyPath{Kind: PathOneOrMore, Sub: parsePathAt(g, oom[0]), Node: node}
 	}
 
 	if zoo := g.Objects(node, IRI(SH+"zeroOrOnePath")); len(zoo) > 0 {
-		return &PropertyPath{Kind: PathZeroOrOne, Sub: parsePath(g, zoo[0]), Node: node}
+		return &PropertyPath{Kind: PathZeroOrOne, Sub: parsePathAt(g, zoo[0]), Node: node}
 	}
 
 	// Fallback: treat as predicate

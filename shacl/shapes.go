@@ -2,6 +2,8 @@ package shacl
 
 import (
 	"context"
+	"slices"
+	"strconv"
 
 	"github.com/tggo/goRDFlib/sparql"
 	"github.com/tggo/goRDFlib/term"
@@ -421,7 +423,10 @@ func parseShapes(g *Graph) map[string]*Shape {
 		}
 		// SHACL 1.2: Apply annotation-based overrides (sh:severity, sh:deactivated on individual constraints)
 		applyConstraintAnnotations(g, s)
-		// SHACL 1.2: Apply annotation-based overrides on sh:property references
+	}
+	// SHACL 1.2: annotations on sh:property references. This runs after every
+	// shape is fully parsed because it copies the referenced property shapes.
+	for _, s := range shapes {
 		applyPropertyAnnotations(g, s)
 	}
 
@@ -538,7 +543,7 @@ func applyConstraintAnnotations(g *Graph, s *Shape) {
 	}
 
 	for i, c := range s.Constraints {
-		ann, ok := matchConstraintAnnotation(c, annotations)
+		ann, ok := matchConstraintAnnotation(g, c, annotations)
 		if !ok {
 			continue
 		}
@@ -564,16 +569,26 @@ func applyPropertyAnnotations(g *Graph, s *Shape) {
 	}
 
 	propPred := IRI(SH + "property")
-	for _, ps := range s.Properties {
+	for i, ps := range s.Properties {
 		// Check if there's an annotation on (shapeID, sh:property, propShapeID)
 		for _, ann := range annotations {
 			if ann.predicate.Equal(propPred) && ann.object.Equal(ps.ID) {
+				// The annotation describes this one triple, not the property
+				// shape: ps is shared with every other shape that references
+				// it, so the override goes on a copy held only by s. The copy
+				// is shallow on purpose; only Deactivated and Severity are
+				// written and everything else stays read-only. Assigned in
+				// place, so a copy of s (made by another shape's reference)
+				// sees it too.
+				cp := *ps
 				if deact, exists := ann.props[SH+"deactivated"]; exists && deact.Value() == "true" {
-					ps.Deactivated = true
+					cp.Deactivated = true
 				}
 				if sev, exists := ann.props[SH+"severity"]; exists {
-					ps.Severity = sev
+					cp.Severity = sev
 				}
+				s.Properties[i] = &cp
+				ps = &cp
 			}
 		}
 	}
@@ -651,32 +666,41 @@ func extractAnnotatedTriple(g *Graph, reifier, expectedSubject Term) *tripleAnno
 	return result
 }
 
-// matchConstraintAnnotation tries to match a constraint to its annotation.
-func matchConstraintAnnotation(c Constraint, annotations []tripleAnnotation) (map[string]Term, bool) {
-	iri := c.ComponentIRI()
+// matchConstraintAnnotation finds the annotation of the triple the constraint
+// came from: same predicate AND same object. The predicate alone is not enough,
+// a shape may carry several sh:class (or sh:datatype, ...) triples, each with
+// its own annotation.
+func matchConstraintAnnotation(g *Graph, c Constraint, annotations []tripleAnnotation) (map[string]Term, bool) {
 	for _, ann := range annotations {
-		// Match based on the SHACL constraint predicate
-		predIRI := ann.predicate.Value()
-		switch {
-		case iri == SH+"DatatypeConstraintComponent" && predIRI == SH+"datatype":
-			return ann.props, true
-		case iri == SH+"ClassConstraintComponent" && predIRI == SH+"class":
-			return ann.props, true
-		case iri == SH+"NodeKindConstraintComponent" && predIRI == SH+"nodeKind":
-			return ann.props, true
-		case iri == SH+"MinCountConstraintComponent" && predIRI == SH+"minCount":
-			return ann.props, true
-		case iri == SH+"MaxCountConstraintComponent" && predIRI == SH+"maxCount":
-			return ann.props, true
-		case iri == SH+"PatternConstraintComponent" && predIRI == SH+"pattern":
-			return ann.props, true
-		case iri == SH+"HasValueConstraintComponent" && predIRI == SH+"hasValue":
-			return ann.props, true
-		case iri == SH+"InConstraintComponent" && predIRI == SH+"in":
+		if annotatesConstraint(g, c, ann) {
 			return ann.props, true
 		}
 	}
 	return nil, false
+}
+
+func annotatesConstraint(g *Graph, c Constraint, ann tripleAnnotation) bool {
+	pred, obj := ann.predicate.Value(), ann.object
+	switch c := c.(type) {
+	case *DatatypeConstraint:
+		return pred == SH+"datatype" && obj.Equal(c.Datatype)
+	case *ClassConstraint:
+		return pred == SH+"class" && obj.Equal(c.Class)
+	case *NodeKindConstraint:
+		return pred == SH+"nodeKind" && obj.Equal(c.NodeKind)
+	case *HasValueConstraint:
+		return pred == SH+"hasValue" && obj.Equal(c.Value)
+	case *MinCountConstraint:
+		return pred == SH+"minCount" && obj.IsLiteral() && obj.Value() == strconv.Itoa(c.MinCount)
+	case *MaxCountConstraint:
+		return pred == SH+"maxCount" && obj.IsLiteral() && obj.Value() == strconv.Itoa(c.MaxCount)
+	case *PatternConstraint:
+		return pred == SH+"pattern" && obj.IsLiteral() && obj.Value() == c.Pattern
+	case *InConstraint:
+		// The object of sh:in is the list head; compare the members.
+		return pred == SH+"in" && slices.EqualFunc(g.RDFList(obj), c.Values, Term.Equal)
+	}
+	return false
 }
 
 // deactivatedConstraint is a no-op constraint used when an annotation deactivates a constraint.

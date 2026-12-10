@@ -25,6 +25,10 @@ func startsBodyElement(k srlTokenKind) bool {
 //
 //	BodyTriplesBlock? ( BodyNotTriples '.'? BodyTriplesBlock? )*
 func (p *srlParser) parseBody(ctx bodyCtx) ([]SRLBodyElement, error) {
+	if err := p.enter(); err != nil {
+		return nil, err
+	}
+	defer p.leave()
 	var elems []SRLBodyElement
 	afterTriples := false // a triples block just ended without a '.'
 	for {

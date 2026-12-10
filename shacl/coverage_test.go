@@ -4173,38 +4173,40 @@ func TestToTermNoneKindCov2(t *testing.T) {
 }
 
 func TestMatchConstraintAnnotation(t *testing.T) {
-	// Test matching various constraint types
+	g := NewGraph()
+	// A match needs the predicate AND the object of the constraint's triple.
 	tests := []struct {
-		componentIRI string
-		predIRI      string
+		c      Constraint
+		pred   string
+		object Term
 	}{
-		{SH + "DatatypeConstraintComponent", SH + "datatype"},
-		{SH + "ClassConstraintComponent", SH + "class"},
-		{SH + "NodeKindConstraintComponent", SH + "nodeKind"},
-		{SH + "MinCountConstraintComponent", SH + "minCount"},
-		{SH + "MaxCountConstraintComponent", SH + "maxCount"},
-		{SH + "PatternConstraintComponent", SH + "pattern"},
-		{SH + "HasValueConstraintComponent", SH + "hasValue"},
-		{SH + "InConstraintComponent", SH + "in"},
+		{&DatatypeConstraint{Datatype: IRI(XSD + "integer")}, SH + "datatype", IRI(XSD + "integer")},
+		{&ClassConstraint{Class: IRI("http://e/C")}, SH + "class", IRI("http://e/C")},
+		{&NodeKindConstraint{NodeKind: IRI(SH + "IRI")}, SH + "nodeKind", IRI(SH + "IRI")},
+		{&MinCountConstraint{MinCount: 2}, SH + "minCount", Literal("2", XSD+"integer", "")},
+		{&MaxCountConstraint{MaxCount: 3}, SH + "maxCount", Literal("3", XSD+"integer", "")},
+		{&PatternConstraint{Pattern: "^a"}, SH + "pattern", Literal("^a", "", "")},
+		{&HasValueConstraint{Value: IRI("http://e/v")}, SH + "hasValue", IRI("http://e/v")},
 	}
 	for _, tc := range tests {
-		c := &testConstraint{iri: tc.componentIRI}
 		ann := tripleAnnotation{
-			predicate: IRI(tc.predIRI),
+			predicate: IRI(tc.pred),
+			object:    tc.object,
 			props:     map[string]Term{"key": IRI("val")},
 		}
-		props, ok := matchConstraintAnnotation(c, []tripleAnnotation{ann})
-		if !ok {
-			t.Errorf("expected match for %s", tc.componentIRI)
+		props, ok := matchConstraintAnnotation(g, tc.c, []tripleAnnotation{ann})
+		if !ok || props == nil {
+			t.Errorf("expected match for %s", tc.c.ComponentIRI())
 		}
-		if props == nil {
-			t.Errorf("expected non-nil props for %s", tc.componentIRI)
+		ann.object = IRI("http://e/other")
+		if _, ok := matchConstraintAnnotation(g, tc.c, []tripleAnnotation{ann}); ok {
+			t.Errorf("%s matched an annotation of another object", tc.c.ComponentIRI())
 		}
 	}
 	// Non-matching constraint
 	c := &testConstraint{iri: SH + "UnknownConstraintComponent"}
 	ann := tripleAnnotation{predicate: IRI(SH + "datatype")}
-	_, ok := matchConstraintAnnotation(c, []tripleAnnotation{ann})
+	_, ok := matchConstraintAnnotation(g, c, []tripleAnnotation{ann})
 	if ok {
 		t.Error("expected no match for unknown constraint component")
 	}

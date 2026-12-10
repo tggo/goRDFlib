@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"slices"
 	"sort"
 
 	"github.com/tggo/goRDFlib/term"
@@ -307,7 +308,7 @@ func evalSPARQLValues(ctx *evalContext, v *SPARQLValues, focusNode Term) []Term 
 		ctx.reportMalformed(v, IRI(SH+"values"), err)
 		return nil
 	}
-	rows, err := executeSPARQL(ctx.goContext(), ctx.dataGraph, query, initBindings, nil, ctx.sparqlFuncs())
+	rows, vars, err := executeSPARQLVars(ctx.goContext(), ctx.dataGraph, query, initBindings, nil, ctx.sparqlFuncs())
 	if err != nil {
 		ctx.guard.fail(err)
 		// No value nodes reads like a property with no values; without the
@@ -315,11 +316,16 @@ func evalSPARQLValues(ctx *evalContext, v *SPARQLValues, focusNode Term) []Term 
 		ctx.reportMalformed(v, IRI(SH+"values"), err)
 		return nil
 	}
+	// The values are the one projected variable. A row is a map, so with
+	// several columns "the first" would be a different one on every run.
+	if len(vars) != 1 {
+		ctx.reportMalformed(v, IRI(SH+"values"), fmt.Errorf("the query projects %d variables (%v); sh:values needs exactly one", len(vars), vars))
+		return nil
+	}
 	var values []Term
 	for _, row := range rows {
-		for _, val := range row {
+		if val, ok := row[vars[0]]; ok {
 			values = append(values, val)
-			break
 		}
 	}
 	return values
@@ -444,7 +450,7 @@ func resolveTargets(ctx *evalContext, s *Shape) []Term {
 			}
 		case TargetSPARQL:
 			query := tgt.Select
-			results, err := executeSPARQL(ctx.goContext(), ctx.dataGraph, query, tgt.Bindings, nil, ctx.sparqlFuncs())
+			results, vars, err := executeSPARQLVars(ctx.goContext(), ctx.dataGraph, query, tgt.Bindings, nil, ctx.sparqlFuncs())
 			if err != nil {
 				ctx.guard.fail(err)
 				// A target that selects nothing is indistinguishable from one
@@ -453,11 +459,21 @@ func resolveTargets(ctx *evalContext, s *Shape) []Term {
 				ctx.report(fmt.Errorf("%w: the SPARQL target of %s: %w", ErrMalformedTarget, s.ID, err))
 				continue
 			}
+			// The target node is ?this. A row is a map, so picking "the first
+			// variable" chose a different column on every run. A query that
+			// projects one other variable is still unambiguous; anything else
+			// is reported rather than guessed.
+			col := "this"
+			if !slices.Contains(vars, col) {
+				if len(vars) != 1 {
+					ctx.report(fmt.Errorf("%w: the SPARQL target of %s does not project ?this (it projects %v)", ErrMalformedTarget, s.ID, vars))
+					continue
+				}
+				col = vars[0]
+			}
 			for _, row := range results {
-				// First bound variable is the target node
-				for _, v := range row {
+				if v, ok := row[col]; ok {
 					addTarget(v)
-					break
 				}
 			}
 		case TargetWhere:

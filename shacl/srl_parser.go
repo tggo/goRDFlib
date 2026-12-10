@@ -47,6 +47,7 @@ type srlParser struct {
 	base     string
 	bnodeID  int
 	peeked   *srlToken
+	depth    int // current nesting of groups, collections, [ ], << >> and ( ) paths
 
 	// prologue is the SPARQL BASE/PREFIX text of the declarations seen so
 	// far, for checking and evaluating expressions; "" when stale.
@@ -120,6 +121,22 @@ func srlTokenText(in string, pos int) string {
 	}
 	return in[pos:end]
 }
+
+// maxSRLDepth bounds the nesting the parser recurses through. Deeper input is
+// a syntax error: parsing it took seconds at 20,000 levels and never finished
+// at 300,000.
+const maxSRLDepth = 1000
+
+// enter counts one level of nesting; call "defer p.leave()" after it succeeds.
+func (p *srlParser) enter() error {
+	if p.depth >= maxSRLDepth {
+		return fmt.Errorf("nesting deeper than %d levels (limit maxSRLDepth)", maxSRLDepth)
+	}
+	p.depth++
+	return nil
+}
+
+func (p *srlParser) leave() { p.depth-- }
 
 func (p *srlParser) newBNode() string {
 	p.bnodeID++

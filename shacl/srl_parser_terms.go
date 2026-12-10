@@ -246,6 +246,10 @@ func (p *srlParser) parsePathElt() (*SRLPath, error) {
 	}
 	if tok.kind == srlTokLParen {
 		p.next()
+		if err := p.enter(); err != nil {
+			return nil, err
+		}
+		defer p.leave()
 		inner, err := p.parsePath()
 		if err != nil {
 			return nil, err
@@ -357,6 +361,10 @@ func (p *srlParser) parseReifierID(mode srlMode) (SRLTerm, error) {
 // followed by a property list (everything except [ ... ], a non-empty
 // collection and a reified triple).
 func (p *srlParser) parseGraphNode(mode srlMode) (t SRLTerm, aux []SRLTriple, needsList bool, err error) {
+	if err := p.enter(); err != nil {
+		return t, nil, false, err
+	}
+	defer p.leave()
 	tok, err := p.peek()
 	if err != nil {
 		return t, nil, false, err
@@ -432,6 +440,10 @@ func (p *srlParser) parseCollection(mode srlMode) (SRLTerm, []SRLTriple, bool, e
 // the triple rdf:reifies <<( s p o )>> (plus those of nested reified
 // triples). The reified triple itself is not asserted (RDF 1.2).
 func (p *srlParser) parseReifiedTriple(mode srlMode) (SRLTerm, []SRLTriple, error) {
+	if err := p.enter(); err != nil {
+		return SRLTerm{}, nil, err
+	}
+	defer p.leave()
 	p.next() // <<
 	s, aux, err := p.parseReifiedElement(mode)
 	if err != nil {

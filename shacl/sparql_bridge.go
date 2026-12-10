@@ -101,9 +101,17 @@ func parseShapesQuery(query string, cacheable bool) (*sparql.ParsedQuery, error)
 // funcs binds SHACL functions declared by the shapes graph for the duration of
 // this query; it is nil unless SHACL-AF is enabled.
 func executeSPARQL(ctx context.Context, g *Graph, query string, initBindings map[string]term.Term, namedGraphs map[string]*graph.Graph, funcs map[string]sparql.ContextFunction) ([]map[string]Term, error) {
+	rows, _, err := executeSPARQLVars(ctx, g, query, initBindings, namedGraphs, funcs)
+	return rows, err
+}
+
+// executeSPARQLVars is executeSPARQL that also returns the projected variables
+// in query order. A row is a Go map, so which column a caller means must come
+// from here, never from ranging over the row.
+func executeSPARQLVars(ctx context.Context, g *Graph, query string, initBindings map[string]term.Term, namedGraphs map[string]*graph.Graph, funcs map[string]sparql.ContextFunction) ([]map[string]Term, []string, error) {
 	pq, err := parseShapesQuery(query, len(funcs) == 0)
 	if err != nil {
-		return nil, err
+		return nil, nil, err
 	}
 	if namedGraphs != nil {
 		pq.NamedGraphs = namedGraphs
@@ -111,11 +119,11 @@ func executeSPARQL(ctx context.Context, g *Graph, query string, initBindings map
 	pq.BindContextFunctions(funcs)
 	rg, err := rdfOf(ctx, g)
 	if err != nil {
-		return nil, err
+		return nil, nil, err
 	}
 	result, err := sparql.EvalQueryContext(ctx, rg, pq, initBindings)
 	if err != nil {
-		return nil, fmt.Errorf("%w: %w", ErrQueryFailed, err)
+		return nil, nil, fmt.Errorf("%w: %w", ErrQueryFailed, err)
 	}
 	rows := make([]map[string]Term, 0, len(result.Bindings))
 	for _, row := range result.Bindings {
@@ -125,7 +133,7 @@ func executeSPARQL(ctx context.Context, g *Graph, query string, initBindings map
 		}
 		rows = append(rows, converted)
 	}
-	return rows, nil
+	return rows, result.Vars, nil
 }
 
 // fixSPARQLSyntax applies minor syntax fixes to SPARQL queries from SHACL constraints.

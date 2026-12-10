@@ -2,13 +2,27 @@ package shacl
 
 import "strings"
 
-// parseNodeExpr parses a node expression from an RDF graph node.
+// parseNodeExpr parses a node expression from an RDF graph node. An expression
+// that reaches itself through blank nodes (`_:e shnex:count _:e`) is
+// ill-formed and parses as IllFormedExpr instead of recursing without end,
+// which would overflow the stack (fatal, not recoverable).
+func parseNodeExpr(g *Graph, node Term) NodeExpr {
+	if blankCycle(g, node) {
+		return &IllFormedExpr{Node: node}
+	}
+	return parseNodeExprAt(g, node)
+}
+
+// parseNodeExprAt is parseNodeExpr without the cycle check; the recursion
+// below it uses this, so the check runs once per expression, not per level.
+//
+// Parses a node expression from an RDF graph node.
 // The expression node can be:
 //   - An IRI, literal or triple term → ConstantExpr
 //   - An RDF list → ListExpr (evaluates each member)
 //   - A blank node → the function whose key parameter it has, a list
 //     parameter function call, or a call of a function g declares
-func parseNodeExpr(g *Graph, node Term) NodeExpr {
+func parseNodeExprAt(g *Graph, node Term) NodeExpr {
 	// rdf:nil → empty list expression
 	if node.IsIRI() && node.Value() == RDFNil {
 		return &ListExpr{IsNil: true}
@@ -39,7 +53,7 @@ func parseNodeExprList(g *Graph, head Term) []NodeExpr {
 	items := g.RDFList(head)
 	members := make([]NodeExpr, len(items))
 	for i, item := range items {
-		members[i] = parseNodeExpr(g, item)
+		members[i] = parseNodeExprAt(g, item)
 	}
 	return members
 }
@@ -56,7 +70,7 @@ func parseListArguments(g *Graph, o Term) []NodeExpr {
 	if g.Has(&o, &Term{kind: TermIRI, value: RDFFirst}, nil) {
 		return parseNodeExprList(g, o)
 	}
-	return []NodeExpr{parseNodeExpr(g, o)}
+	return []NodeExpr{parseNodeExprAt(g, o)}
 }
 
 // first returns the first value of p at node.
@@ -101,7 +115,7 @@ func parseBlankNodeExpr(g *Graph, node Term) NodeExpr {
 		path := parsePath(g, v)
 		var focusNodeExpr NodeExpr
 		if fn, ok := first(g, node, SHNEX+"focusNode"); ok {
-			focusNodeExpr = parseNodeExpr(g, fn)
+			focusNodeExpr = parseNodeExprAt(g, fn)
 		}
 		return &PathValuesExpr{Path: path, FocusNode: focusNodeExpr}
 	}
@@ -120,7 +134,7 @@ func parseBlankNodeExpr(g *Graph, node Term) NodeExpr {
 		{"instancesOf", func(n NodeExpr) NodeExpr { return &InstancesOfExpr{Classes: n} }},
 	} {
 		if v, ok := first(g, node, SHNEX+k.prop); ok {
-			return k.make(parseNodeExpr(g, v))
+			return k.make(parseNodeExprAt(g, v))
 		}
 	}
 
@@ -148,25 +162,25 @@ func parseBlankNodeExpr(g *Graph, node Term) NodeExpr {
 
 	// shnex:if
 	if v, ok := first(g, node, SHNEX+"if"); ok {
-		e := &IfExpr{Condition: parseNodeExpr(g, v)}
+		e := &IfExpr{Condition: parseNodeExprAt(g, v)}
 		if t, ok := first(g, node, SHNEX+"then"); ok {
-			e.Then = parseNodeExpr(g, t)
+			e.Then = parseNodeExprAt(g, t)
 		}
 		if t, ok := first(g, node, SHNEX+"else"); ok {
-			e.Else = parseNodeExpr(g, t)
+			e.Else = parseNodeExprAt(g, t)
 		}
 		return e
 	}
 
 	// shnex:remove + shnex:nodes
 	if v, ok := first(g, node, SHNEX+"remove"); ok {
-		return &RemoveExpr{Nodes: parseNodesArg(g, node), ToRemove: parseNodeExpr(g, v)}
+		return &RemoveExpr{Nodes: parseNodesArg(g, node), ToRemove: parseNodeExprAt(g, v)}
 	}
 
 	// Expressions that use shnex:nodes as primary with modifiers
 	// shnex:flatMap + shnex:nodes
 	if v, ok := first(g, node, SHNEX+"flatMap"); ok {
-		return &FlatMapExpr{Nodes: optionalNodesArg(g, node), MapExpr: parseNodeExpr(g, v)}
+		return &FlatMapExpr{Nodes: optionalNodesArg(g, node), MapExpr: parseNodeExprAt(g, v)}
 	}
 
 	// shnex:orderBy + shnex:nodes
@@ -175,7 +189,7 @@ func parseBlankNodeExpr(g *Graph, node Term) NodeExpr {
 		if d, ok := first(g, node, SHNEX+"desc"); ok {
 			desc = d.Value() == "true"
 		}
-		return &OrderByExpr{Nodes: parseNodesArg(g, node), KeyExpr: parseNodeExpr(g, v), Desc: desc}
+		return &OrderByExpr{Nodes: parseNodesArg(g, node), KeyExpr: parseNodeExprAt(g, v), Desc: desc}
 	}
 
 	// shnex:nodes + shnex:limit
@@ -196,7 +210,7 @@ func parseBlankNodeExpr(g *Graph, node Term) NodeExpr {
 				for _, p := range fns.namedParams[fn] {
 					if v, ok := first(g, node, p.Value()); ok {
 						key, _ := argKey(p)
-						args[key] = parseNodeExpr(g, v)
+						args[key] = parseNodeExprAt(g, v)
 					}
 				}
 				return &CustomNamedExpr{Function: fn.iri, Body: fn.body, Args: args}
@@ -206,7 +220,7 @@ func parseBlankNodeExpr(g *Graph, node Term) NodeExpr {
 
 	// shnex:nodes alone (without modifiers)
 	if v, ok := first(g, node, SHNEX+"nodes"); ok {
-		return parseNodeExpr(g, v)
+		return parseNodeExprAt(g, v)
 	}
 
 	return &IllFormedExpr{Node: node}
@@ -247,7 +261,7 @@ func parseNodesArg(g *Graph, node Term) NodeExpr {
 // expressions that default to the focus node read as such.
 func optionalNodesArg(g *Graph, node Term) NodeExpr {
 	if n, ok := first(g, node, SHNEX+"nodes"); ok {
-		return parseNodeExpr(g, n)
+		return parseNodeExprAt(g, n)
 	}
 	return nil
 }

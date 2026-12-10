@@ -39,6 +39,12 @@ func illFormedShapes(g *Graph, shapes map[string]*Shape) []error {
 	for _, key := range slices.Sorted(maps.Keys(shapes)) {
 		s := shapes[key]
 		errs = append(errs, illFormedAnnotations(g, s, seen)...)
+		for _, e := range g.Objects(s.ID, IRI(SH+"expression")) {
+			if blankCycle(g, e) {
+				errs = append(errs, fmt.Errorf("%w: shape %s has the sh:expression %s, which contains itself; a node expression is a finite tree",
+					ErrIllFormedShape, s.ID, e))
+			}
+		}
 		if !s.IsProperty {
 			continue
 		}
@@ -50,6 +56,9 @@ func illFormedShapes(g *Graph, shapes map[string]*Shape) []error {
 		case len(paths) > 1:
 			errs = append(errs, fmt.Errorf("%w: property shape %s%s has %d values for sh:path; it must have exactly one (SHACL 2.3.2)",
 				ErrIllFormedShape, s.ID, shapeParents(g, s.ID), len(paths)))
+		case blankCycle(g, paths[0]):
+			errs = append(errs, fmt.Errorf("%w: property shape %s%s has the sh:path %s, which contains itself; a path is a finite tree (SHACL 2.3.1)",
+				ErrIllFormedShape, s.ID, shapeParents(g, s.ID), paths[0]))
 		case paths[0].IsLiteral():
 			errs = append(errs, fmt.Errorf("%w: property shape %s%s has the literal %s as sh:path; a path is an IRI or a blank node (SHACL 2.3.1)",
 				ErrIllFormedShape, s.ID, shapeParents(g, s.ID), paths[0]))
