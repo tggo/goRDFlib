@@ -264,8 +264,14 @@ type DeleteDataOp struct{ Quads []QuadPattern }
 
 func (*DeleteDataOp) isUpdateOp() {}
 
-// DeleteWhereOp represents DELETE WHERE { quads }.
-type DeleteWhereOp struct{ Quads []QuadPattern }
+// DeleteWhereOp represents DELETE WHERE { quads }. The grammar has no USING
+// for it; Using is set by a caller that supplies the dataset another way
+// (SPARQL 1.1 Protocol using-graph-uri / using-named-graph-uri, §2.2.3) and
+// restricts what the WHERE part matches, as USING does for ModifyOp.
+type DeleteWhereOp struct {
+	Quads []QuadPattern
+	Using []UsingClause
+}
 
 func (*DeleteWhereOp) isUpdateOp() {}
 

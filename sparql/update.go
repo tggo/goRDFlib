@@ -162,9 +162,16 @@ func evalDeleteData(ec *evalCtx, ds *Dataset, op *DeleteDataOp, prefixes map[str
 func evalDeleteWhere(ec *evalCtx, ds *Dataset, op *DeleteWhereOp, prefixes map[string]string) error {
 	// Build a WHERE pattern from the quads and use the same quads as template
 	pattern := quadsToPattern(op.Quads, prefixes)
-	namedGraphs := ds.NamedGraphs
+	queryGraph, namedGraphs := ds.Default, ds.NamedGraphs
+	if len(op.Using) > 0 {
+		var err error
+		queryGraph, namedGraphs, err = usingDataset(ec, ds, op.Using)
+		if err != nil || ec.stop() {
+			return err
+		}
+	}
 
-	solutions := evalPattern(ec, ds.Default, pattern, prefixes, namedGraphs)
+	solutions := evalPattern(ec, queryGraph, pattern, prefixes, namedGraphs)
 
 	// Instantiate every removal before applying any, so a cancellation during
 	// the WHERE clause or the instantiation leaves the dataset untouched (see
@@ -232,33 +239,11 @@ func evalModify(ec *evalCtx, ds *Dataset, op *ModifyOp, prefixes map[string]stri
 
 	// USING clauses define the query dataset
 	if len(op.Using) > 0 {
-		merged := rdflibgo.NewGraph()
-		usedNamed := make(map[string]*rdflibgo.Graph)
-		for _, uc := range op.Using {
-			if uc.Named {
-				if ng, ok := ds.NamedGraphs[uc.IRI]; ok {
-					usedNamed[uc.IRI] = ng
-				}
-			} else {
-				// Merge into default graph
-				if ng, ok := ds.NamedGraphs[uc.IRI]; ok {
-					for tr, err := range ng.Triples(ec.context(), nil, nil, nil) {
-						if err == nil {
-							err = merged.Add(ec.context(), tr.Subject, tr.Predicate, tr.Object)
-						}
-						if err != nil {
-							return err
-						}
-						if ec.stop() {
-							return nil
-						}
-					}
-				}
-			}
+		var err error
+		queryGraph, namedGraphs, err = usingDataset(ec, ds, op.Using)
+		if err != nil || ec.stop() {
+			return err
 		}
-		queryGraph = merged
-		// USING defines the complete dataset: named graphs are only those from USING NAMED
-		namedGraphs = usedNamed
 	}
 
 	solutions := evalPattern(ec, queryGraph, op.Where, prefixes, namedGraphs)
@@ -578,4 +563,35 @@ func quadsToPattern(quads []QuadPattern, prefixes map[string]string) Pattern {
 		result = &BGP{}
 	}
 	return result
+}
+
+// usingDataset builds the dataset USING clauses define: the merge of the
+// USING graphs as the default graph, and only the USING NAMED graphs as
+// named graphs. A graph the dataset lacks contributes nothing. A
+// cancellation leaves a partial merge; the caller checks ec.stop().
+func usingDataset(ec *evalCtx, ds *Dataset, using []UsingClause) (*rdflibgo.Graph, map[string]*rdflibgo.Graph, error) {
+	merged := rdflibgo.NewGraph()
+	usedNamed := make(map[string]*rdflibgo.Graph)
+	for _, uc := range using {
+		ng, ok := ds.NamedGraphs[uc.IRI]
+		if !ok {
+			continue
+		}
+		if uc.Named {
+			usedNamed[uc.IRI] = ng
+			continue
+		}
+		for tr, err := range ng.Triples(ec.context(), nil, nil, nil) {
+			if err == nil {
+				err = merged.Add(ec.context(), tr.Subject, tr.Predicate, tr.Object)
+			}
+			if err != nil {
+				return nil, nil, err
+			}
+			if ec.stop() {
+				return merged, usedNamed, nil
+			}
+		}
+	}
+	return merged, usedNamed, nil
 }

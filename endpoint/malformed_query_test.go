@@ -3,6 +3,7 @@ package endpoint_test
 import (
 	"context"
 	"net/http"
+	"net/url"
 	"testing"
 )
 
@@ -22,5 +23,18 @@ func TestMalformedURLQueryIsRejected(t *testing.T) {
 	}
 	if n, _ := ds.Default.Len(context.Background()); n != 1 {
 		t.Fatalf("default graph holds %d triples after rejected requests, want 1", n)
+	}
+}
+
+// using-graph-uri restricts what DELETE WHERE matches (SPARQL 1.1 Protocol
+// §2.2.3): a pattern matching only the default graph deletes nothing when
+// the dataset is g1. It used to be ignored, so the default graph was emptied.
+func TestDeleteWhereHonoursUsingGraphURI(t *testing.T) {
+	ds := fixture()
+	ts, _ := serve(t, ds)
+	r := postUpdate(t, ts.URL+"?using-graph-uri="+url.QueryEscape(ex+"g1"), `DELETE WHERE { ?s ?p "default" }`)
+	wantStatus(t, r, http.StatusNoContent)
+	if n, _ := ds.Default.Len(context.Background()); n != 1 {
+		t.Fatalf("default graph holds %d triples, want 1: DELETE WHERE matched outside the using-graph-uri dataset", n)
 	}
 }

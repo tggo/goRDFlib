@@ -40,7 +40,10 @@ func (x *exchange) update(req *protocolRequest) error {
 			}
 		}
 		for _, op := range u.Operations {
-			if m, ok := op.(*sparql.ModifyOp); ok {
+			switch m := op.(type) {
+			case *sparql.ModifyOp:
+				m.Using = using
+			case *sparql.DeleteWhereOp:
 				m.Using = using
 			}
 		}
