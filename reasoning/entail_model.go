@@ -50,6 +50,8 @@ type model struct {
 	recognized map[string]*dtSpec // recognized datatypes, always incl. string and langString
 	litNodes   []int              // literals appearing in the premise graph
 	litSeen    map[int]struct{}
+	inner      [][3]int         // components of every triple term nested in the premise (not asserted)
+	innerSeen  map[int]struct{} // triple terms already walked
 	memberIdx  map[int]struct{} // n of every rdf:_n mentioned anywhere
 
 	inconsistent string // non-empty: why the premise has no model
@@ -74,6 +76,7 @@ func newModel(recognized map[string]*dtSpec) *model {
 		recognized: recognized,
 		memberIdx:  map[int]struct{}{1: {}},
 		litSeen:    make(map[int]struct{}, 16),
+		innerSeen:  make(map[int]struct{}, 4),
 	}
 	iri := func(local string) int { return m.internIRI(nsRDF + local) }
 	rdfs := func(local string) int { return m.internIRI(nsRDFS + local) }
@@ -194,13 +197,35 @@ func (m *model) loadPremise(ctx context.Context, g *graph.Graph) error {
 		s := m.internTerm(t.Subject, true)
 		p := m.internTerm(t.Predicate, true)
 		o := m.internTerm(t.Object, true)
-		for _, id := range [2]int{s, o} {
-			if _, seen := m.litSeen[id]; m.nodes[id].kind == nodeLiteral && !seen {
-				m.litSeen[id] = struct{}{}
-				m.litNodes = append(m.litNodes, id)
-			}
-		}
+		m.noteLiteral(s)
+		m.noteLiteral(o)
 		m.add(s, p, o)
 	}
 	return nil
+}
+
+// noteLiteral records a premise literal for datatype typing, and walks a triple
+// term to do the same for what is nested in it. A triple term denotes
+// IT(I(s), I(p), I(o)) (RDF 1.2 Semantics §5), so every component of a nested
+// triple term has a denotation of its own: a nested literal is typed like any
+// other (rdfD1, rdfs1), a nested predicate is a property (rdf1) and a nested
+// subject or object is a resource (rdfs4). The components are kept in inner:
+// the nested triple is not asserted, so it is not a triple of the model.
+func (m *model) noteLiteral(id int) {
+	switch m.nodes[id].kind {
+	case nodeLiteral:
+		if _, seen := m.litSeen[id]; !seen {
+			m.litSeen[id] = struct{}{}
+			m.litNodes = append(m.litNodes, id)
+		}
+	case nodeTripleTerm:
+		if _, seen := m.innerSeen[id]; seen {
+			return
+		}
+		m.innerSeen[id] = struct{}{}
+		parts := m.nodes[id].parts
+		m.inner = append(m.inner, parts)
+		m.noteLiteral(parts[0])
+		m.noteLiteral(parts[2])
+	}
 }

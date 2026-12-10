@@ -59,6 +59,15 @@ func (m *model) saturate(ctx context.Context, sem Semantics) error {
 			return err
 		}
 		before := len(m.triples)
+		// The same rules for the components of triple terms nested in the
+		// premise (see noteLiteral): they denote, though nothing asserts them.
+		for _, t := range m.inner {
+			m.add(t[1], v.typ, v.property)
+			if sem >= RDFSEntailment {
+				m.add(t[0], v.typ, v.resource)
+				m.add(t[2], v.typ, v.resource)
+			}
+		}
 		for i := 0; i < len(m.triples); i++ {
 			t := m.triples[i]
 			// rdf1: any predicate is a property.

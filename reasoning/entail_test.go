@@ -98,6 +98,21 @@ func TestEntailsTable(t *testing.T) {
 		{"triple term: shared blank node", SimpleEntailment, nil, `:s :p <<( :a :b :c )>> .`, `:s :p <<( _:x :b _:x )>> .`, false},
 		{"triple term: a blank node is not a triple term", SimpleEntailment, nil, `:s :p :o .`, `:s :p <<( _:x :b :c )>> .`, false},
 		{"triple term: is a proposition under RDFS", RDFSEntailment, nil, `:s :p <<( :a :b :c )>> .`, `:s :p _:x . _:x a rdfs:Proposition .`, true},
+		// Components of a triple term denote (IT maps IR x IP x IR, RDF 1.2 Semantics §5),
+		// so the datatype and RDF/RDFS rules reach inside it.
+		{"triple term: nested literal is typed", RDFEntailment, xsdInt, `:s :p <<( :a :b 5 )>> .`, `:s :p <<( :a :b _:x )>> . _:x a xsd:integer .`, true},
+		{"triple term: nested literal is not typed without recognition", RDFEntailment, nil, `:s :p <<( :a :b 5 )>> .`, `:s :p <<( :a :b _:x )>> . _:x a xsd:integer .`, false},
+		{"triple term: doubly nested literal is typed", RDFEntailment, xsdInt, `:s :p <<( :a :b <<( :c :d 5 )>> )>> .`, `:s :p <<( :a :b <<( :c :d _:x )>> )>> . _:x a xsd:integer .`, true},
+		{"triple term: nested literal is an rdfs:Literal", RDFSEntailment, nil, `:s :p <<( :a :b "x" )>> .`, `:s :p <<( :a :b _:x )>> . _:x a rdfs:Literal .`, true},
+		{"triple term: nested predicate is a property", RDFEntailment, nil, `:s :p <<( :a :q :c )>> .`, `:q a rdf:Property .`, true},
+		{"triple term: nested predicate is not a property under simple", SimpleEntailment, nil, `:s :p <<( :a :q :c )>> .`, `:q a rdf:Property .`, false},
+		{"triple term: nested subject is a resource", RDFSEntailment, nil, `:s :p <<( :a :q :c )>> .`, `:a a rdfs:Resource . :c a rdfs:Resource .`, true},
+		{"triple term: nested triple is not asserted", RDFSEntailment, nil, `:s :p <<( :a :q :c )>> .`, `:a :q :c .`, false},
+		{"triple term: nested literals compare by value", SimpleEntailment, xsdInt, `:s :p <<( :a :b "010"^^xsd:integer )>> .`, `:s :p <<( :a :b "10"^^xsd:integer )>> .`, true},
+		{"triple term: nested literals differ without recognition", SimpleEntailment, nil, `:s :p <<( :a :b "010"^^xsd:integer )>> .`, `:s :p <<( :a :b "10"^^xsd:integer )>> .`, false},
+		{"triple term: nested ill-typed literal in the conclusion is not entailed", SimpleEntailment, xsdInt, `:s :p <<( :a :b 5 )>> .`, `:s :p <<( :a :b "x"^^xsd:integer )>> .`, false},
+		{"triple term: nested ill-typed literal in the premise entails anything", SimpleEntailment, xsdInt, `:s :p <<( :a :b "x"^^xsd:integer )>> .`, ":no :such :thing .", true},
+		{"triple term: bnode in premise is a constant", SimpleEntailment, nil, `:s :p <<( _:b :b :c )>> .`, `:s :p <<( :a :b :c )>> .`, false},
 	}
 	for _, tc := range tests {
 		t.Run(tc.name, func(t *testing.T) {
