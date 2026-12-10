@@ -2,6 +2,7 @@ package shacl
 
 import (
 	"errors"
+	"fmt"
 	"strconv"
 	"strings"
 )
@@ -201,6 +202,17 @@ func callCustomFunction(ctx *evalContext, iri string, args []Term) ([]Term, erro
 	if !ok {
 		return nil, ErrNotNodeExprFunction
 	}
+	// The body is one function level deeper than the caller, which may be a
+	// SPARQL query (see recursionGuard.fnDepth); a node expression that leads
+	// back into SPARQL, through a shape, carries the count with it.
+	g := ctx.sharedGuard()
+	if g.fnDepth >= maxFunctionDepth {
+		err := failf("function %s is nested more than %d levels deep (does it call itself?)", fn.iri, maxFunctionDepth)
+		ctx.report(fmt.Errorf("%w: %w", ErrMaxDepth, err))
+		return nil, err
+	}
+	g.fnDepth++
+	defer func() { g.fnDepth-- }()
 	scope := make(map[string]NodeExpr, len(args))
 	vars := make(map[string]Term, len(args))
 	for i, a := range args {

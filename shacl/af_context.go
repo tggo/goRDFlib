@@ -118,6 +118,6 @@ func (ctx *afContext) evalCtx() *evalContext {
 		shapesMap:   shapes,
 		cfg:         ctx.cfg,
 		af:          ctx,
-		guard:       &recursionGuard{ctx: ctx.ctx},
+		guard:       &recursionGuard{ctx: ctx.ctx, cfg: ctx.cfg},
 	}
 }

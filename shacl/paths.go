@@ -55,7 +55,7 @@ type PropertyPath struct {
 // it parses as a bare predicate that matches nothing, and illFormedShapes
 // reports it. Recursing into it would overflow the stack, which is fatal.
 func parsePath(g *Graph, node Term) *PropertyPath {
-	if blankCycle(g, node) {
+	if illFormedStructure(g, node, !node.IsIRI()) {
 		return &PropertyPath{Kind: PathPredicate, Pred: node, Node: node}
 	}
 	return parsePathAt(g, node)
@@ -74,10 +74,32 @@ func blankCycle(g *Graph, node Term) bool {
 	if node.IsIRI() {
 		return false
 	}
+	return cycleThrough(g, node, pathNodeFollow(g))
+}
+
+// blankTooLarge is blankCycle for the size bound, maxStructureSize.
+func blankTooLarge(g *Graph, node Term) bool {
+	if node.IsIRI() {
+		return false
+	}
+	return tooLarge(g, node, pathNodeFollow(g))
+}
+
+// illFormedStructure is cycleThrough or tooLarge over path and expression
+// nodes in one walk; walk is false for a node that needs none.
+func illFormedStructure(g *Graph, node Term, walk bool) bool {
+	if !walk {
+		return false
+	}
+	cycle, size := walkStructure(g, node, pathNodeFollow(g))
+	return cycle || size > maxStructureSize
+}
+
+func pathNodeFollow(g *Graph) func(Term) bool {
 	first := IRI(RDFFirst)
-	return cycleThrough(g, node, func(n Term) bool {
+	return func(n Term) bool {
 		return n.IsBlank() || (n.IsIRI() && g.Has(&n, &first, nil))
-	})
+	}
 }
 
 // exprCycle is blankCycle for a node expression: an IRI that heads an RDF
@@ -85,40 +107,79 @@ func blankCycle(g *Graph, node Term) bool {
 // as a list, so `ex:a rdf:first ex:a` is as unbounded as a blank cycle.
 // Other IRIs are constants and end the walk.
 func exprCycle(g *Graph, node Term) bool {
-	first := IRI(RDFFirst)
-	return cycleThrough(g, node, func(n Term) bool {
-		return n.IsBlank() || (n.IsIRI() && g.Has(&n, &first, nil))
-	})
+	return cycleThrough(g, node, pathNodeFollow(g))
 }
+
+// exprTooLarge is exprCycle for the size bound, maxStructureSize.
+func exprTooLarge(g *Graph, node Term) bool {
+	return tooLarge(g, node, pathNodeFollow(g))
+}
+
+// maxStructureSize bounds the tree a path or node expression expands to,
+// counted in RDF nodes and triples with every shared sub-graph counted once per
+// use. The parsers do not share what the graph shares: a blank node used by two
+// parents is parsed twice, and a chain of n such diamonds (24 of them are under
+// 1 KB of Turtle) expands to 2^n nodes, which exhausts memory in the parser and
+// then again in every evaluation. A path or expression over the bound is
+// ill-formed, like one that contains itself. No hand-written shape comes near
+// it: the bound is the whole expanded tree, not the depth.
+const maxStructureSize = 50_000
 
 // cycleThrough reports whether node reaches itself by objects for which
 // follow is true.
 func cycleThrough(g *Graph, node Term, follow func(Term) bool) bool {
+	cycle, _ := walkStructure(g, node, follow)
+	return cycle
+}
+
+// tooLarge reports whether the tree node expands to over objects for which
+// follow is true has more than maxStructureSize nodes.
+func tooLarge(g *Graph, node Term, follow func(Term) bool) bool {
+	cycle, size := walkStructure(g, node, follow)
+	return !cycle && size > maxStructureSize
+}
+
+// walkStructure walks the graph below node over the objects for which follow is
+// true. It reports whether the walk returns to a node it is inside of, and the
+// size of the tree the node expands to (saturating just above
+// maxStructureSize). The size of a shared sub-graph is computed once, so the
+// walk is linear in the graph however large the tree is. When the size is over
+// the bound the walk stops, and a cycle further on may go unseen: either way
+// the structure is ill-formed.
+func walkStructure(g *Graph, node Term, follow func(Term) bool) (cycle bool, size int) {
 	const (
 		onStack = 1
 		done    = 2
 	)
 	state := map[string]int{}
-	var visit func(n Term) bool
-	visit = func(n Term) bool {
+	sizes := map[string]int{}
+	var visit func(n Term) (bool, int)
+	visit = func(n Term) (bool, int) {
 		if !follow(n) {
-			return false
+			return false, 1
 		}
 		k := n.String()
 		switch state[k] {
 		case onStack:
-			return true
+			return true, 0
 		case done:
-			return false
+			return false, sizes[k]
 		}
 		state[k] = onStack
+		total := 1
 		for _, t := range g.All(&n, nil, nil) {
-			if visit(t.Object) {
-				return true
+			c, sz := visit(t.Object)
+			if c {
+				return true, 0
+			}
+			total += sz
+			if total > maxStructureSize {
+				return false, maxStructureSize + 1 // saturated: the caller stops
 			}
 		}
 		state[k] = done
-		return false
+		sizes[k] = total
+		return false, total
 	}
 	return visit(node)
 }

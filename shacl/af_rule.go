@@ -169,7 +169,7 @@ func (ctx *afContext) applicableFocusNodes(eval *evalContext, shape *Shape, rule
 	if shape.Deactivated || !shape.deactivatedNode.IsNone() {
 		kept := focusNodes[:0:0]
 		for _, fn := range focusNodes {
-			if !eval.isDeactivated(shape, fn) {
+			if !eval.isDeactivatedAt(shape, fn) {
 				kept = append(kept, fn)
 			}
 		}
@@ -275,7 +275,7 @@ func (ctx *afContext) applySPARQLRule(rule *afRule, focusNodes []Term) (int, err
 			return added, err
 		}
 		query, bindings := preBindThis(rule.query, fn)
-		triples, err := executeSPARQLConstruct(orBackground(ctx.ctx), ctx.dataGraph, query, bindings, ctx.functionsAtDepth(1, ctx.fail))
+		triples, err := executeSPARQLConstruct(orBackground(ctx.ctx), ctx.dataGraph, query, bindings, ctx.functionsAtDepth(1, ctx.fail, nil))
 		if err != nil {
 			if errors.Is(err, ErrQueryFailed) {
 				// The store failed, which is not a malformed rule: the pass

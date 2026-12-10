@@ -2,6 +2,8 @@ package shacl
 
 import (
 	"context"
+	"errors"
+	"fmt"
 	"slices"
 	"strconv"
 
@@ -170,6 +172,11 @@ type recursionGuard struct {
 	// nil means context.Background.
 	ctx context.Context
 
+	// cfg is the run's configuration, so that a context built inside an
+	// expression, which has none of its own, can still reach the error
+	// handler (see evalContext.report). Nil in a guard built by hand.
+	cfg *config
+
 	// err is the first failure of the run that is not a finding: a query the
 	// engine could not evaluate, which for a store-backed graph means the
 	// store failed. The run returns it instead of a report (see runFailure).
@@ -182,6 +189,20 @@ type recursionGuard struct {
 
 	stack  []guardKey
 	active map[guardKey]struct{} // mirrors stack once it grows past guardScanDepth
+
+	// depthReported is set once the run has reported ErrMaxDepth, so the
+	// handler hears of it once per run and not once per pair cut off.
+	depthReported bool
+
+	// fnDepth is the nesting level of the function body being evaluated: 0
+	// outside every function. A function called from a SPARQL query or a node
+	// expression runs at fnDepth+1, whichever of the two the caller was, so
+	// the bound of maxFunctionDepth holds across the boundary between them.
+	fnDepth int
+
+	// fnDepthReported is set once the run has reported that a query was
+	// started past maxFunctionDepth.
+	fnDepthReported bool
 
 	// values is a stack of the one-element value-node slices that node
 	// shapes pass to their constraints (see pushSingle).
@@ -302,6 +323,8 @@ func (ctx *evalContext) report(err error) {
 		ctx.cfg.report(err)
 	case ctx.af != nil:
 		ctx.af.cfg.report(err)
+	case ctx.guard != nil && ctx.guard.cfg != nil:
+		ctx.guard.cfg.report(err)
 	}
 }
 
@@ -310,7 +333,10 @@ func (ctx *evalContext) report(err error) {
 // 1.2 custom functions the shapes graph declares. It is nil when there are
 // none.
 func (ctx *evalContext) sparqlFuncs() map[string]sparql.ContextFunction {
-	return ctx.sparqlFuncsAt(1)
+	if ctx == nil {
+		return nil
+	}
+	return ctx.sparqlFuncsAt(ctx.sharedGuard().fnDepth + 1)
 }
 
 // sparqlFuncsAt is sparqlFuncs for a query nested depth levels inside function
@@ -321,7 +347,7 @@ func (ctx *evalContext) sparqlFuncsAt(depth int) map[string]sparql.ContextFuncti
 	}
 	var table map[string]sparql.ContextFunction
 	if ctx.af != nil {
-		table = ctx.af.functionsAtDepth(depth, ctx.guard.fail)
+		table = ctx.af.functionsAtDepth(depth, ctx.sharedGuard().fail, ctx.guard)
 	}
 	return ctx.customSPARQLFunctions(table, depth)
 }
@@ -751,4 +777,40 @@ func parseSPARQLValues(g *Graph, vn, selectPred Term) *SPARQLValues {
 		return &SPARQLValues{Expr: exprs[0].Value(), Prefixes: prefixes}
 	}
 	return nil
+}
+
+// ErrMaxDepth is reported through WithErrorHandler when shape validation or a
+// function call nests deeper than the bound (maxGuardDepth, maxFunctionDepth).
+// The pair or call that would pass it is not evaluated and is a violation, so
+// a run that was cut short never reports conformance.
+var ErrMaxDepth = errors.New("shacl: shape or function recursion is too deep")
+
+// maxGuardDepth bounds the (shape, focus node) pairs in progress on one path.
+// The guard ends a recursion that returns to a pair; one that mints a fresh
+// value at every level (sh:values with sparql:plus, BNODE()) never does, and
+// without a bound it ends only when the Go stack overflows, which is fatal.
+// Ordinary data is far shallower: one level is a sh:node or sh:property step
+// along a path of the data, and a chain of 1000 nodes needs 2000 entries.
+const maxGuardDepth = 4096
+
+// depthComponent is the SourceConstraintComponent of the violation a pair cut
+// off by maxGuardDepth gets. It is not a SHACL component: the library, not a
+// constraint of the shapes graph, reports it.
+const depthComponent = "urn:x-rdflib:shacl#MaxDepthConstraintComponent"
+
+// tooDeep reports whether (s, node) cannot be entered because the path is
+// already maxGuardDepth long. It then returns the violation that stands in for
+// the pair's results. Assuming conformance, as for a pair met again, would
+// turn a shapes graph that cannot be evaluated into a conforming report.
+func (ctx *evalContext) tooDeep(s *Shape, node Term) (bool, []ValidationResult) {
+	g := ctx.sharedGuard()
+	if len(g.stack) < maxGuardDepth {
+		return false, nil
+	}
+	if !g.depthReported {
+		g.depthReported = true
+		ctx.report(fmt.Errorf("%w: more than %d shapes are being validated on one path, at %s on %s",
+			ErrMaxDepth, maxGuardDepth, s.ID, node))
+	}
+	return true, []ValidationResult{makeResult(s, node, node, depthComponent)}
 }

@@ -45,6 +45,10 @@ func illFormedShapes(g *Graph, shapes map[string]*Shape) []error {
 				errs = append(errs, fmt.Errorf("%w: shape %s has the sh:expression %s, which contains itself; a node expression is a finite tree",
 					ErrIllFormedShape, s.ID, e))
 			}
+			if exprTooLarge(g, e) {
+				errs = append(errs, fmt.Errorf("%w: shape %s has the sh:expression %s, which expands to more than %d nodes; a sub-expression used twice is expanded twice",
+					ErrIllFormedShape, s.ID, e, maxStructureSize))
+			}
 		}
 		errs = append(errs, illFormedPatterns(g, s)...)
 		errs = append(errs, illFormedComponentUses(g, s, components)...)
@@ -62,6 +66,9 @@ func illFormedShapes(g *Graph, shapes map[string]*Shape) []error {
 		case blankCycle(g, paths[0]):
 			errs = append(errs, fmt.Errorf("%w: property shape %s%s has the sh:path %s, which contains itself; a path is a finite tree (SHACL 2.3.1)",
 				ErrIllFormedShape, s.ID, shapeParents(g, s.ID), paths[0]))
+		case blankTooLarge(g, paths[0]):
+			errs = append(errs, fmt.Errorf("%w: property shape %s%s has the sh:path %s, which expands to more than %d nodes; a sub-path used twice is expanded twice",
+				ErrIllFormedShape, s.ID, shapeParents(g, s.ID), paths[0], maxStructureSize))
 		case paths[0].IsLiteral():
 			errs = append(errs, fmt.Errorf("%w: property shape %s%s has the literal %s as sh:path; a path is an IRI or a blank node (SHACL 2.3.1)",
 				ErrIllFormedShape, s.ID, shapeParents(g, s.ID), paths[0]))

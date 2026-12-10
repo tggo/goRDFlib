@@ -170,7 +170,14 @@ func sortParameters(params []shaclParameter) {
 // which is what SPARQL does with an expression error.
 // goctx is the context of the query that called the function; the function's
 // own query runs with it.
-func (fn *shaclFunction) call(goctx context.Context, ctx *afContext, args []term.Term, depth int, fail func(error)) (term.Term, error) {
+func (fn *shaclFunction) call(goctx context.Context, ctx *afContext, args []term.Term, depth int, fail func(error), g *recursionGuard) (term.Term, error) {
+	if g != nil {
+		// Everything this body reaches, a node expression included, starts
+		// from this depth, not from 1.
+		prev := g.fnDepth
+		g.fnDepth = depth
+		defer func() { g.fnDepth = prev }()
+	}
 	if depth > maxFunctionDepth {
 		return nil, fmt.Errorf("%w: %s recursed more than %d levels deep; a function whose body calls itself does not terminate",
 			ErrMalformedExpression, fn.iri, maxFunctionDepth)
@@ -192,7 +199,7 @@ func (fn *shaclFunction) call(goctx context.Context, ctx *afContext, args []term
 	}
 
 	if fn.isAsk {
-		ok, err := executeSPARQLAsk(goctx, ctx.dataGraph, fn.query, bindings, nil, ctx.functionsAtDepth(depth+1, fail))
+		ok, err := executeSPARQLAsk(goctx, ctx.dataGraph, fn.query, bindings, nil, ctx.functionsAtDepth(depth+1, fail, g))
 		if err != nil {
 			fail(err)
 			return nil, fmt.Errorf("%w: %s: %w", ErrMalformedExpression, fn.iri, err)
@@ -200,7 +207,7 @@ func (fn *shaclFunction) call(goctx context.Context, ctx *afContext, args []term
 		return term.NewLiteral(strconv.FormatBool(ok), term.WithDatatype(term.MustURIRef(XSD+"boolean"))), nil
 	}
 
-	rows, err := executeSPARQL(goctx, ctx.dataGraph, fn.query, bindings, nil, ctx.functionsAtDepth(depth+1, fail))
+	rows, err := executeSPARQL(goctx, ctx.dataGraph, fn.query, bindings, nil, ctx.functionsAtDepth(depth+1, fail, g))
 	if err != nil {
 		fail(err)
 		return nil, fmt.Errorf("%w: %s: %w", ErrMalformedExpression, fn.iri, err)
@@ -283,8 +290,10 @@ func firstProjectedVar(query string) string {
 // inside another function's body must not be able to recurse without bound.
 // fail receives a query evaluation error from a function's body, which SPARQL
 // would otherwise turn into an unbound value; it belongs to the run that is
-// calling, because the AF context is shared by the runs of a Prepared.
-func (ctx *afContext) functionsAtDepth(depth int, fail func(error)) map[string]sparql.ContextFunction {
+// calling, because the AF context is shared by the runs of a Prepared. g is
+// that run's guard, which carries the depth across into node expressions and
+// SHACL-SPARQL queries; it may be nil.
+func (ctx *afContext) functionsAtDepth(depth int, fail func(error), g *recursionGuard) map[string]sparql.ContextFunction {
 	if len(ctx.funcs) == 0 || depth > maxFunctionDepth {
 		return nil
 	}
@@ -292,7 +301,7 @@ func (ctx *afContext) functionsAtDepth(depth int, fail func(error)) map[string]s
 	for iri, fn := range ctx.funcs {
 		fn := fn
 		table[iri] = func(goctx context.Context, args []term.Term) (term.Term, error) {
-			return fn.call(goctx, ctx, args, depth, fail)
+			return fn.call(goctx, ctx, args, depth, fail, g)
 		}
 	}
 	return table

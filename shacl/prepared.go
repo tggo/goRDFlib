@@ -105,7 +105,7 @@ func (p *Prepared) evaluation(goctx context.Context) *evalContext {
 		shapesMap:   maps.Clone(p.ctx.shapesMap),
 		cfg:         p.ctx.cfg,
 		af:          p.ctx.af,
-		guard:       &recursionGuard{ctx: goctx},
+		guard:       &recursionGuard{ctx: goctx, cfg: p.ctx.cfg},
 	}
 }
 

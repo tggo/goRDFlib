@@ -193,7 +193,7 @@ func (e *afFunctionExpr) Eval(ctx *nodeExprContext) []Term {
 		return nil
 	}
 	for _, args := range combos {
-		res, err := e.Fn.call(ctx.goContext(), ctx.af, args, 1, ctx.guard.fail)
+		res, err := e.Fn.call(ctx.goContext(), ctx.af, args, ctx.sharedGuard().fnDepth+1, ctx.guard.fail, ctx.guard)
 		if err != nil {
 			ctx.af.cfg.report(err)
 			continue
@@ -302,6 +302,12 @@ func hasSHNEXProperty(g *Graph, node Term) bool {
 func parseAFNodeExpr(ctx *afContext, node Term, depth int) (NodeExpr, error) {
 	if depth > afExprMaxDepth {
 		return nil, fmt.Errorf("%w: nested more than %d levels deep at %s", ErrMalformedExpression, afExprMaxDepth, node)
+	}
+	// A sub-expression used twice is parsed twice, so the depth bound alone
+	// leaves a chain of shared pairs 2^depth nodes long. Checked once, at the
+	// top, where the walk over the graph is shared and linear.
+	if depth == 0 && exprTooLarge(ctx.shapesGraph, node) {
+		return nil, fmt.Errorf("%w: %s expands to more than %d nodes; a sub-expression used twice is expanded twice", ErrMalformedExpression, node, maxStructureSize)
 	}
 	g := ctx.shapesGraph
 

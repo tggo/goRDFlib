@@ -30,7 +30,16 @@ import (
 // nesting level of the query being bound, which bounds a function that calls
 // itself. A function that table already holds is kept.
 func (ctx *evalContext) customSPARQLFunctions(table map[string]sparql.ContextFunction, depth int) map[string]sparql.ContextFunction {
-	if ctx == nil || ctx.shapesGraph == nil || depth > maxFunctionDepth {
+	if ctx == nil || ctx.shapesGraph == nil {
+		return table
+	}
+	if depth > maxFunctionDepth {
+		// The query at this depth binds no function, so a call in it is an
+		// unbound SPARQL error. Say why, once per run.
+		if g := ctx.sharedGuard(); !g.fnDepthReported {
+			g.fnDepthReported = true
+			ctx.report(fmt.Errorf("%w: functions are nested more than %d levels deep (does a function call itself?)", ErrMaxDepth, maxFunctionDepth))
+		}
 		return table
 	}
 	fns := declaredFunctions(ctx.shapesGraph)
@@ -72,6 +81,11 @@ func (ctx *evalContext) callCustomSPARQLFunction(goctx context.Context, iri stri
 		return nil, nil
 	}
 	fn := fns.list[iri]
+	// The body runs at this depth, whether it is SPARQL or a node expression.
+	g := ctx.sharedGuard()
+	prev := g.fnDepth
+	g.fnDepth = depth
+	defer func() { g.fnDepth = prev }()
 	if sp := parseSPARQLValues(ctx.shapesGraph, fn.body, IRI(SH+"select")); sp != nil {
 		out, err = ctx.callSPARQLBody(goctx, fn, sp, shArgs, depth)
 	} else {

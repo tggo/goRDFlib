@@ -162,38 +162,38 @@ func shapesInOrder(shapes map[string]*Shape) []*Shape {
 }
 
 func validateShapeOnNode(ctx *evalContext, s *Shape, focusNode Term) []ValidationResult {
+	// A property shape enters the guard in validatePropertyShape; both check
+	// sh:deactivated only after entering, see isDeactivated.
+	if s.IsProperty && s.Path != nil {
+		return validatePropertyShape(ctx, s, focusNode)
+	}
+	if stop, results := ctx.tooDeep(s, focusNode); stop {
+		return results
+	}
+	if !ctx.enter(s, focusNode) {
+		return nil // see recursionGuard
+	}
+	defer ctx.leave(s, focusNode)
 	// SHACL §2.1.5: every node conforms to a deactivated shape. Top-level
-	// validation skips them before getting here; sh:node, sh:and and the
-	// other shape-valued constraints did not.
+	// validation skips constant ones before getting here; sh:node, sh:and and
+	// the other shape-valued constraints did not.
 	if ctx.isDeactivated(s, focusNode) {
 		return nil
 	}
 	var results []ValidationResult
-
-	if s.IsProperty && s.Path != nil {
-		results = append(results, validatePropertyShape(ctx, s, focusNode)...)
-	} else {
-		if !ctx.enter(s, focusNode) {
-			return nil // see recursionGuard
+	valueNodes := ctx.guard.pushSingle(focusNode)
+	defer ctx.guard.popSingle()
+	quick := ctx.guard.quick
+	for _, c := range s.Constraints {
+		results = append(results, c.Evaluate(ctx, s, focusNode, valueNodes)...)
+		if quick && len(results) > 0 {
+			return results
 		}
-		defer ctx.leave(s, focusNode)
-		valueNodes := ctx.guard.pushSingle(focusNode)
-		defer ctx.guard.popSingle()
-		quick := ctx.guard.quick
-		for _, c := range s.Constraints {
-			results = append(results, c.Evaluate(ctx, s, focusNode, valueNodes)...)
-			if quick && len(results) > 0 {
-				return results
-			}
-		}
-		for _, ps := range s.Properties {
-			if ctx.isDeactivated(ps, focusNode) {
-				continue
-			}
-			results = append(results, validatePropertyShape(ctx, ps, focusNode)...)
-			if quick && len(results) > 0 {
-				return results
-			}
+	}
+	for _, ps := range s.Properties {
+		results = append(results, validatePropertyShape(ctx, ps, focusNode)...)
+		if quick && len(results) > 0 {
+			return results
 		}
 	}
 
@@ -201,10 +201,16 @@ func validateShapeOnNode(ctx *evalContext, s *Shape, focusNode Term) []Validatio
 }
 
 func validatePropertyShape(ctx *evalContext, s *Shape, focusNode Term) []ValidationResult {
+	if stop, results := ctx.tooDeep(s, focusNode); stop {
+		return results
+	}
 	if !ctx.enter(s, focusNode) {
 		return nil // see recursionGuard
 	}
 	defer ctx.leave(s, focusNode)
+	if ctx.isDeactivated(s, focusNode) {
+		return nil
+	}
 
 	var results []ValidationResult
 	valueNodes := propertyValueNodes(ctx, s, focusNode)
@@ -219,9 +225,6 @@ func validatePropertyShape(ctx *evalContext, s *Shape, focusNode Term) []Validat
 
 	for _, ps := range s.Properties {
 		for _, vn := range valueNodes {
-			if ctx.isDeactivated(ps, vn) {
-				continue
-			}
 			results = append(results, validatePropertyShape(ctx, ps, vn)...)
 			if quick && len(results) > 0 {
 				return results
@@ -506,6 +509,15 @@ func resolveTargets(ctx *evalContext, s *Shape) []Term {
 // sh:deactivated true deactivates the shape for every node; since SHACL 1.2 the
 // value may be a node expression, evaluated with the focus node, and the shape
 // is deactivated when its only output node is true.
+//
+// The caller must have entered (s, focusNode) in the guard. The expression may
+// ask whether that very pair conforms (shnex:conformsToShape); it then meets
+// the pair in progress and, by the rule of recursionGuard (SHACL 1.0 §3.4.3,
+// left to the processor, taken coinductively), gets "conforms". Evaluating it
+// before entering made that question start the evaluation again, without end.
+// Reading the in-progress pair as conforming is also the reading under which a
+// deactivated shape ("every node conforms to it", §2.1.5) and the answer to
+// the question agree.
 func (ctx *evalContext) isDeactivated(s *Shape, focusNode Term) bool {
 	if s.Deactivated {
 		return true
@@ -516,4 +528,20 @@ func (ctx *evalContext) isDeactivated(s *Shape, focusNode Term) bool {
 	out := evalValueExpr(ctx, s.deactivatedSPARQL, s.deactivatedNode, focusNode)
 	return len(out) == 1 && out[0].IsLiteral() &&
 		out[0].Datatype() == XSD+"boolean" && out[0].Value() == "true"
+}
+
+// isDeactivatedAt is isDeactivated for a caller that has not entered the pair:
+// it enters it for the duration of the evaluation.
+func (ctx *evalContext) isDeactivatedAt(s *Shape, focusNode Term) bool {
+	if s.Deactivated {
+		return true
+	}
+	if s.deactivatedNode.IsNone() {
+		return false
+	}
+	if !ctx.enter(s, focusNode) {
+		return false // being validated: it was not deactivated when it started
+	}
+	defer ctx.leave(s, focusNode)
+	return ctx.isDeactivated(s, focusNode)
 }
