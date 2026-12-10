@@ -49,6 +49,10 @@ var (
 	// offBNodeScope makes BNODE(label) name one blank node for the whole
 	// query, as it did before a label was scoped to a solution.
 	offBNodeScope bool
+	// offPreBoundAssignJoin makes BIND, a projection expression and GROUP BY
+	// (expr AS ?v) overwrite an initial binding of ?v instead of joining with
+	// it (fitsInitialBinding).
+	offPreBoundAssignJoin bool
 )
 
 // ownedRowHook, when set, is called for every BGP row built in its own map

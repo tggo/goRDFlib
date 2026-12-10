@@ -199,20 +199,29 @@ func evalSelect(ec *evalCtx, g *rdflibgo.Graph, q *ParsedQuery, solutions []map[
 
 	// Project expressions
 	if len(q.ProjectExprs) > 0 {
-		for i, s := range solutions {
+		kept := solutions[:0]
+		for _, s := range solutions {
 			if ec.stop() {
 				return nil, nil
 			}
 			ns := copyBindings(s)
 			ec.nextSolution()
+			fits := true
 			for _, pe := range q.ProjectExprs {
 				val := evalExprWithGraph(ec, pe.Expr, ns, q.Prefixes, g, q.NamedGraphs)
+				if !fitsInitialBinding(ec.pre, pe.Var, val) {
+					fits = false // incompatible with the initial binding: no solution
+					break
+				}
 				if val != nil {
 					ns[pe.Var] = val
 				}
 			}
-			solutions[i] = ns
+			if fits {
+				kept = append(kept, ns)
+			}
 		}
+		solutions = kept
 	}
 
 	// ORDER BY
@@ -438,8 +447,13 @@ func evalAggregation(ec *evalCtx, g *rdflibgo.Graph, q *ParsedQuery, solutions [
 			return nil
 		}
 		key = key[:0]
+		fits := true
 		for i, gExpr := range q.GroupBy {
 			vals[i] = evalExprWithGraph(ec, gExpr, s, q.Prefixes, g, q.NamedGraphs)
+			if i < len(q.GroupByAliases) && q.GroupByAliases[i] != "" &&
+				!fitsInitialBinding(ec.pre, q.GroupByAliases[i], vals[i]) {
+				fits = false // the group's ?v meets the initial binding as a join
+			}
 			k := ""
 			if vals[i] != nil {
 				k = term.TermKey(vals[i])
@@ -447,6 +461,9 @@ func evalAggregation(ec *evalCtx, g *rdflibgo.Graph, q *ParsedQuery, solutions [
 			key = strconv.AppendInt(key, int64(len(k)), 10)
 			key = append(key, ':')
 			key = append(key, k...)
+		}
+		if !fits {
+			continue
 		}
 		if hasAlias {
 			// GROUP BY (expr AS ?v) binds ?v in every solution of the
@@ -468,8 +485,12 @@ func evalAggregation(ec *evalCtx, g *rdflibgo.Graph, q *ParsedQuery, solutions [
 					keyBinds[ve.Name] = val
 				}
 				// Check if this GROUP BY expr has an AS alias
-				if val != nil && i < len(q.GroupByAliases) && q.GroupByAliases[i] != "" {
-					keyBinds[q.GroupByAliases[i]] = val
+				if i < len(q.GroupByAliases) && q.GroupByAliases[i] != "" {
+					if val != nil {
+						keyBinds[q.GroupByAliases[i]] = val
+					} else if pv, ok := ec.pre[q.GroupByAliases[i]]; ok && !offPreBoundAssignJoin {
+						keyBinds[q.GroupByAliases[i]] = pv // an error leaves the initial binding in place
+					}
 				}
 			}
 			grp = &group{keyBinds: keyBinds}
@@ -496,11 +517,21 @@ func evalAggregation(ec *evalCtx, g *rdflibgo.Graph, q *ParsedQuery, solutions [
 		row := copyBindings(grp.keyBinds)
 		ec.nextSolution()
 
+		fits := true
 		for _, pe := range q.ProjectExprs {
 			val := evalAggExprWithGraph(ec, pe.Expr, grp.members, q.Prefixes, g, q.NamedGraphs)
+			if !fitsInitialBinding(ec.pre, pe.Var, val) {
+				fits = false
+				break
+			}
 			if val != nil {
 				row[pe.Var] = val
+			} else if pv, ok := ec.pre[pe.Var]; ok && !offPreBoundAssignJoin {
+				row[pe.Var] = pv // an error leaves the initial binding in place
 			}
+		}
+		if !fits {
+			continue
 		}
 
 		if q.Having != nil {
@@ -1350,7 +1381,11 @@ func evalPatternPreBound(ec *evalCtx, g *rdflibgo.Graph, pattern Pattern, pre ma
 			}
 			nb := copyBindings(b)
 			ec.nextSolution()
-			if val := evalWith(p.Expr, b); val != nil {
+			val := evalWith(p.Expr, b)
+			if !fitsInitialBinding(pre, p.Var, val) {
+				continue
+			}
+			if val != nil {
 				nb[p.Var] = val
 			}
 			result = append(result, nb)
@@ -1416,6 +1451,26 @@ func evalPatternPreBound(ec *evalCtx, g *rdflibgo.Graph, pattern Pattern, pre ma
 		// so restricting its results is equivalent.
 		return evalPatternWithBindings(ec, g, pattern, pre, prefixes, namedGraphs)
 	}
+}
+
+// fitsInitialBinding reports whether a value computed for v by BIND, a
+// projection expression or GROUP BY (expr AS ?v) may stand beside the initial
+// binding of v.
+//
+// An initial binding is not part of the query, so the in-scope rule that makes
+// assigning an in-scope variable a syntax error (§18.2.1) cannot see it. The
+// assignment is evaluated as it is written, and the initial binding meets the
+// result as a Join (§18.5), as a sub-SELECT's projection does and as
+// `{ ... } VALUES ?v { ... }` would: an error (§18.2.4.1 Extend: v stays
+// unbound) is compatible with anything and the binding stays; an equal term is
+// compatible; any other value is not, and the solution is dropped.
+// A nil val is an error.
+func fitsInitialBinding(pre map[string]rdflibgo.Term, v string, val rdflibgo.Term) bool {
+	if offPreBoundAssignJoin || val == nil {
+		return true
+	}
+	pv, ok := pre[v]
+	return !ok || term.TermKey(pv) == term.TermKey(val)
 }
 
 // subqueryPre returns the initial bindings a subquery q sees. A variable it
