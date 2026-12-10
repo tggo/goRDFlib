@@ -33,7 +33,20 @@ type LineParser struct {
 	// IRIs shares predicate and datatype URIRefs across the lines of one
 	// parse; nil caches nothing.
 	IRIs *iricache.Cache
+
+	depth int // open triple terms
 }
+
+// MaxTripleTermDepth is how deeply triple terms may nest in an object
+// (<<( s p <<( s p <<( ... )>> )>> )>>). It is fixed, not an option: a real
+// document nests a few levels, and the bound only matters for a line of
+// megabytes read with unbounded lines.
+const MaxTripleTermDepth = 1000
+
+// ErrNestingTooDeep marks triple terms nested more than MaxTripleTermDepth
+// levels. The parser is recursive and a Go stack overflow is fatal, so it
+// refuses the line instead.
+var ErrNestingTooDeep = errors.New("triple terms nested too deep")
 
 // SkipSpaces advances past spaces and tabs.
 func (p *LineParser) SkipSpaces() {
@@ -116,6 +129,11 @@ func (p *LineParser) ReadTripleTerm() (rdflibgo.TripleTerm, error) {
 	if !strings.HasPrefix(p.Line[p.Pos:], "<<") {
 		return rdflibgo.TripleTerm{}, fmt.Errorf("line %d: expected '<<'", p.LineNum)
 	}
+	if p.depth >= MaxTripleTermDepth {
+		return rdflibgo.TripleTerm{}, fmt.Errorf("line %d: %w: more than %d levels; split the statement or flatten the triple terms", p.LineNum, ErrNestingTooDeep, MaxTripleTermDepth)
+	}
+	p.depth++
+	defer func() { p.depth-- }()
 	p.Pos += 2
 	p.SkipSpaces()
 	if !p.Expect('(') {

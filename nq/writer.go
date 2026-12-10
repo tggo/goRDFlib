@@ -49,6 +49,9 @@ func (w *Writer) Write(s rdflibgo.Subject, p rdflibgo.URIRef, o rdflibgo.Term, g
 	}
 	var suffix string
 	if graph != nil && !store.IsDefaultGraph(graph) {
+		if err := ntsyntax.CheckGraphName(graph); err != nil {
+			return err
+		}
 		g, err := ntsyntax.Term(graph)
 		if err != nil {
 			return err
@@ -107,6 +110,9 @@ func (w *Writer) Flush() error {
 // formatLine renders one statement without the trailing newline, reusing sb.
 // suffix is empty or " <graph>".
 func formatLine(sb *strings.Builder, term func(rdflibgo.Term) (string, error), s rdflibgo.Subject, p rdflibgo.URIRef, o rdflibgo.Term, suffix string) (string, error) {
+	if err := ntsyntax.CheckSubject(s); err != nil {
+		return "", err
+	}
 	st, err := term(s)
 	if err != nil {
 		return "", err

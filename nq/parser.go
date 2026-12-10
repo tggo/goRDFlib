@@ -29,6 +29,17 @@ var (
 	ErrInvalidUTF8 = ntsyntax.ErrInvalidUTF8
 	// ErrInvalidIRI: an IRI contains a character IRIREF does not allow.
 	ErrInvalidIRI = ntsyntax.ErrInvalidIRI
+
+	// ErrInvalidBNodeLabel: a blank node label outside BLANK_NODE_LABEL.
+	ErrInvalidBNodeLabel = ntsyntax.ErrInvalidBNodeLabel
+	// ErrInvalidLiteral: a malformed language tag or direction, or
+	// rdf:langString without a language tag.
+	ErrInvalidLiteral = ntsyntax.ErrInvalidLiteral
+	// ErrInvalidPosition: a literal or triple term as subject or graph name.
+	ErrInvalidPosition = ntsyntax.ErrInvalidPosition
+	// ErrNestingTooDeep: triple terms nested more than ntsyntax.MaxTripleTermDepth
+	// (1000) levels; the parser refuses the line.
+	ErrNestingTooDeep = ntsyntax.ErrNestingTooDeep
 )
 
 // QuadHandler is called for each parsed quad. The graph term may be nil for triples

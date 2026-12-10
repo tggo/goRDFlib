@@ -28,6 +28,9 @@ func term(t rdflibgo.Term, canon bool) (string, error) {
 	case rdflibgo.URIRef:
 		return IRI(v.Value())
 	case rdflibgo.BNode:
+		if !ValidBNodeLabel(v.Value()) {
+			return "", fmt.Errorf("%w: %q; relabel the node before serializing", ErrInvalidBNodeLabel, v.Value())
+		}
 		return "_:" + v.Value(), nil
 	case rdflibgo.Literal:
 		return literal(v, canon)
@@ -42,6 +45,9 @@ func term(t rdflibgo.Term, canon bool) (string, error) {
 func TripleTermStr(tt rdflibgo.TripleTerm) (string, error) { return tripleTerm(tt, false) }
 
 func tripleTerm(tt rdflibgo.TripleTerm, canon bool) (string, error) {
+	if err := CheckSubject(tt.Subject()); err != nil {
+		return "", err
+	}
 	s, err := term(tt.Subject(), canon)
 	if err != nil {
 		return "", err
@@ -55,6 +61,61 @@ func tripleTerm(tt rdflibgo.TripleTerm, canon bool) (string, error) {
 		return "", err
 	}
 	return "<<( " + s + " " + p + " " + o + " )>>", nil
+}
+
+// ErrInvalidBNodeLabel marks a blank node label outside the BLANK_NODE_LABEL
+// grammar. Written verbatim, such a label can end the statement and start a
+// forged one, so the serializer refuses it.
+var ErrInvalidBNodeLabel = errors.New("blank node label is not valid in N-Triples or N-Quads")
+
+// ErrInvalidLiteral marks a literal the parsers would reject: a malformed
+// language tag or base direction, or rdf:langString / rdf:dirLangString
+// without a language tag.
+var ErrInvalidLiteral = errors.New("literal cannot be written in N-Triples or N-Quads")
+
+// ErrInvalidPosition marks a term in a place the grammar does not allow it:
+// a literal or triple term as a subject or graph name.
+var ErrInvalidPosition = errors.New("term not allowed in this position in N-Triples or N-Quads")
+
+// ValidBNodeLabel reports whether label matches BLANK_NODE_LABEL (without the
+// "_:"): (PN_CHARS_U | [0-9]) ((PN_CHARS | '.')* PN_CHARS)?. The parser is more
+// lenient and drops a trailing dot, which the serializer must not rely on.
+func ValidBNodeLabel(label string) bool {
+	if label == "" || label[len(label)-1] == '.' {
+		return false
+	}
+	for i, r := range label {
+		switch {
+		case i == 0:
+			if !isPNCharsU(r) && !(r >= '0' && r <= '9') {
+				return false
+			}
+		case r == '.':
+		case !isPNChar(r):
+			return false
+		}
+	}
+	return true
+}
+
+// CheckSubject refuses a subject N-Triples and N-Quads cannot hold: only an
+// IRI or a blank node may be one.
+func CheckSubject(s rdflibgo.Term) error {
+	switch s.(type) {
+	case rdflibgo.URIRef, rdflibgo.BNode:
+		return nil
+	}
+	return fmt.Errorf("%w: %T as a subject; only an IRI or blank node can be", ErrInvalidPosition, s)
+}
+
+// CheckGraphName refuses a graph name N-Quads cannot hold (graphLabel is an IRI
+// or a blank node).
+func CheckGraphName(g rdflibgo.Term) error {
+	switch g.(type) {
+	case rdflibgo.URIRef, rdflibgo.BNode:
+		return nil
+	}
+	return fmt.Errorf("%w: %T as a graph name; only an IRI or blank node can be", ErrInvalidPosition, g)
 }
 
 // IRI serializes an IRI as an N-Triples IRIREF, <...>.
@@ -101,6 +162,9 @@ func literal(l rdflibgo.Literal, canon bool) (string, error) {
 	if canon {
 		esc = escapeCanonical
 	}
+	if err := checkLiteral(l); err != nil {
+		return "", err
+	}
 	quoted := `"` + esc(l.Lexical()) + `"`
 	if l.Language() != "" {
 		if l.Dir() != "" {
@@ -116,6 +180,24 @@ func literal(l rdflibgo.Literal, canon bool) (string, error) {
 		return quoted + "^^" + dt, nil
 	}
 	return quoted, nil
+}
+
+// checkLiteral refuses what ReadLiteral refuses.
+func checkLiteral(l rdflibgo.Literal) error {
+	if lang := l.Language(); lang != "" {
+		if !isValidLangTag(lang) {
+			return fmt.Errorf("%w: language tag %q; use a BCP 47 tag", ErrInvalidLiteral, lang)
+		}
+		if d := l.Dir(); d != "" && d != "ltr" && d != "rtl" {
+			return fmt.Errorf("%w: base direction %q; use ltr or rtl", ErrInvalidLiteral, d)
+		}
+		return nil
+	}
+	switch l.Datatype() {
+	case rdflibgo.RDFLangString, rdflibgo.RDFDirLangString:
+		return fmt.Errorf("%w: %q has datatype %s but no language tag; add the tag", ErrInvalidLiteral, l.Lexical(), l.Datatype().Value())
+	}
+	return nil
 }
 
 // EscapeString escapes a string per N-Triples spec.

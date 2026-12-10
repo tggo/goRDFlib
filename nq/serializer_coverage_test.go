@@ -2,11 +2,13 @@ package nq
 
 import (
 	"bytes"
+	"errors"
 	"io"
 	"strings"
 	"testing"
 
 	rdflibgo "github.com/tggo/goRDFlib"
+	"github.com/tggo/goRDFlib/internal/ntsyntax"
 )
 
 // TestWithBase ensures WithBase constructs an Option that sets the base field.
@@ -233,12 +235,14 @@ func TestSerializeTripleTermAsSubject(t *testing.T) {
 	g.Add(t.Context(), tt, outerP, outerO)
 
 	var buf bytes.Buffer
-	if err := Serialize(t.Context(), g, &buf); err != nil {
-		t.Fatal(err)
+	// The parser accepts only an IRI or blank node as a subject (RDF 1.2
+	// N-Triples: a triple term is an object), so the serializer refuses it.
+	err := Serialize(t.Context(), g, &buf)
+	if !errors.Is(err, ntsyntax.ErrInvalidPosition) {
+		t.Fatalf("err = %v, want ErrInvalidPosition", err)
 	}
-	out := buf.String()
-	if !strings.Contains(out, "<<(") {
-		t.Errorf("expected triple term as subject, got:\n%s", out)
+	if buf.Len() != 0 {
+		t.Errorf("wrote %q", buf.String())
 	}
 }
 

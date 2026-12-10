@@ -57,7 +57,8 @@ func WithUnboundedLines() Option {
 // WithMaxParseDepth sets how deeply Turtle and TriG documents may nest blank
 // node property lists, collections and triple terms before the parse fails
 // with turtle.ErrNestingTooDeep / trig.ErrNestingTooDeep. The default is
-// turtle.DefaultMaxParseDepth. No effect on the other formats.
+// turtle.DefaultMaxParseDepth. It also bounds RDF/XML element nesting
+// (rdfxml.ErrNestingTooDeep). No effect on the other formats.
 func WithMaxParseDepth(depth int) Option {
 	return func(l *defaultLoader) { l.maxParseDepth = depth }
 }
@@ -223,6 +224,9 @@ func (l *defaultLoader) parseFormat(ctx context.Context, g *graph.Graph, r io.Re
 		var opts []rdfxml.Option
 		if l.preserveBlankNodeIDs {
 			opts = append(opts, rdfxml.WithPreserveBlankNodeIDs())
+		}
+		if l.maxParseDepth > 0 {
+			opts = append(opts, rdfxml.WithMaxParseDepth(l.maxParseDepth))
 		}
 		return rdfxml.Parse(ctx, g, r, opts...)
 	case "json-ld":

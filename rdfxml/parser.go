@@ -48,6 +48,7 @@ func newParser(cfg *config, sink TripleHandler) *rdfxmlParser {
 		sink:       sink,
 		base:       cfg.base,
 		provenance: cfg.provenance,
+		maxDepth:   cfg.maxParseDepth,
 		bnodes:     bnodes.New(cfg.preserveBlankNodeIDs),
 		iris:       iricache.New(),
 		usedIDs:    make(map[string]bool),
@@ -64,6 +65,8 @@ type rdfxmlParser struct {
 	iris       *iricache.Cache // vocabIRI
 	usedIDs    map[string]bool // track rdf:ID values for uniqueness
 	nsScope    []nsDecl        // in-scope xmlns declarations, innermost last
+	maxDepth   int             // 0 = DefaultMaxParseDepth
+	depth      int             // open node/property elements
 	rdfVersion string          // "1.2" if rdf:version="1.2" on root (RDF 1.2)
 
 	// err is the first IRI that could not be accepted (see iri). Parsing goes
@@ -279,6 +282,10 @@ func (p *rdfxmlParser) parseRDFRoot(decoder *xml.Decoder, root xml.StartElement)
 // parseNodeElement handles both typed and untyped node elements.
 // Returns the subject used for this node element.
 func (p *rdfxmlParser) parseNodeElement(decoder *xml.Decoder, el xml.StartElement, parentLang string, its itsContext) (rdflibgo.Subject, error) {
+	if err := p.enter(); err != nil {
+		return nil, err
+	}
+	defer p.leave()
 	elemURI := el.Name.Space + el.Name.Local
 
 	defer p.popNamespaces(p.collectNamespaces(el))
@@ -397,6 +404,10 @@ func (p *rdfxmlParser) parseNodeElement(decoder *xml.Decoder, el xml.StartElemen
 }
 
 func (p *rdfxmlParser) parsePropertyElement(decoder *xml.Decoder, el xml.StartElement, subj rdflibgo.Subject, parentLang string, liCounter *int, its itsContext) error {
+	if err := p.enter(); err != nil {
+		return err
+	}
+	defer p.leave()
 	predURI := el.Name.Space + el.Name.Local
 
 	// Handle rdf:li → rdf:_N

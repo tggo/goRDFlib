@@ -8,6 +8,7 @@ type config struct {
 	base                 string
 	provenance           ProvenanceHandler
 	preserveBlankNodeIDs bool
+	maxParseDepth        int
 }
 
 type Option func(*config)

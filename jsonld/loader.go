@@ -1,6 +1,7 @@
 package jsonld
 
 import (
+	"errors"
 	"net/http"
 	"sync"
 	"time"
@@ -78,33 +79,51 @@ func (l *CachingDocumentLoader) Preload(doc any, urls ...string) {
 	}
 }
 
-// LoadDocument implements ld.DocumentLoader.
+// LoadDocument implements ld.DocumentLoader. If the wrapped loader panics, the
+// entry is forgotten, callers waiting for it retry, and the panic goes on to
+// the caller that ran the fetch.
 func (l *CachingDocumentLoader) LoadDocument(u string) (*ld.RemoteDocument, error) {
-	l.mu.Lock()
-	e, ok := l.entries[u]
-	if !ok {
-		e = &loaderEntry{done: make(chan struct{})}
-		l.entries[u] = e
-	}
-	l.mu.Unlock()
-	if ok {
+	for {
+		l.mu.Lock()
+		e, ok := l.entries[u]
+		if !ok {
+			e = &loaderEntry{done: make(chan struct{})}
+			l.entries[u] = e
+		}
+		l.mu.Unlock()
+		if !ok {
+			return l.fetch(u, e)
+		}
 		<-e.done
 		if e.err == nil {
 			return e.doc, nil
 		}
-		// The fetch this call waited for failed and has been forgotten; one
-		// retry, so a caller is not failed by an error it did not observe.
-		return l.LoadDocument(u)
+		// The fetch this call waited for failed and has been forgotten; retry,
+		// so a caller is not failed by an error it did not observe.
 	}
+}
 
-	e.doc, e.err = l.next.LoadDocument(u)
-	if e.err != nil {
-		l.mu.Lock()
-		if l.entries[u] == e {
-			delete(l.entries, u)
+// fetch runs the wrapped loader for the entry this call created. The deferred
+// cleanup also runs when the loader panics: without it the entry would stay
+// with done never closed, and every later LoadDocument of u would block.
+func (l *CachingDocumentLoader) fetch(u string, e *loaderEntry) (*ld.RemoteDocument, error) {
+	completed := false
+	defer func() {
+		if !completed { // panic: waiters see an error and retry
+			e.err = errLoaderPanicked
 		}
-		l.mu.Unlock()
-	}
-	close(e.done)
+		if e.err != nil {
+			l.mu.Lock()
+			if l.entries[u] == e {
+				delete(l.entries, u)
+			}
+			l.mu.Unlock()
+		}
+		close(e.done)
+	}()
+	e.doc, e.err = l.next.LoadDocument(u)
+	completed = true
 	return e.doc, e.err
 }
+
+var errLoaderPanicked = errors.New("jsonld: the document loader panicked")

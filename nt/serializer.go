@@ -20,6 +20,17 @@ var (
 	// ErrInvalidIRI: an IRI contains a character no IRI may contain (space,
 	// control characters, <>"{}|^`\).
 	ErrInvalidIRI = ntsyntax.ErrInvalidIRI
+
+	// ErrInvalidBNodeLabel: a blank node label outside BLANK_NODE_LABEL.
+	ErrInvalidBNodeLabel = ntsyntax.ErrInvalidBNodeLabel
+	// ErrInvalidLiteral: a malformed language tag or direction, or
+	// rdf:langString without a language tag.
+	ErrInvalidLiteral = ntsyntax.ErrInvalidLiteral
+	// ErrInvalidPosition: a literal or triple term as subject or graph name.
+	ErrInvalidPosition = ntsyntax.ErrInvalidPosition
+	// ErrNestingTooDeep: triple terms nested more than ntsyntax.MaxTripleTermDepth
+	// (1000) levels; the parser refuses the line.
+	ErrNestingTooDeep = ntsyntax.ErrNestingTooDeep
 )
 
 // Serialize writes the graph in N-Triples format. It fails, writing nothing,
@@ -57,6 +68,9 @@ func Serialize(ctx context.Context, g *rdflibgo.Graph, w io.Writer, opts ...Opti
 }
 
 func ntTriple(t rdflibgo.Triple, term func(rdflibgo.Term) (string, error)) (string, error) {
+	if err := ntsyntax.CheckSubject(t.Subject); err != nil {
+		return "", err
+	}
 	s, err := term(t.Subject)
 	if err != nil {
 		return "", err
