@@ -3,11 +3,12 @@ package shacl
 import "strings"
 
 // parseNodeExpr parses a node expression from an RDF graph node. An expression
-// that reaches itself through blank nodes (`_:e shnex:count _:e`) is
+// that reaches itself through blank nodes or IRI list heads
+// (`_:e shnex:count _:e`, `ex:a rdf:first ex:a`) is
 // ill-formed and parses as IllFormedExpr instead of recursing without end,
 // which would overflow the stack (fatal, not recoverable).
 func parseNodeExpr(g *Graph, node Term) NodeExpr {
-	if blankCycle(g, node) {
+	if exprCycle(g, node) {
 		return &IllFormedExpr{Node: node}
 	}
 	return parseNodeExprAt(g, node)

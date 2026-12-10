@@ -41,7 +41,7 @@ func illFormedShapes(g *Graph, shapes map[string]*Shape) []error {
 		s := shapes[key]
 		errs = append(errs, illFormedAnnotations(g, s, seen)...)
 		for _, e := range g.Objects(s.ID, IRI(SH+"expression")) {
-			if blankCycle(g, e) {
+			if exprCycle(g, e) {
 				errs = append(errs, fmt.Errorf("%w: shape %s has the sh:expression %s, which contains itself; a node expression is a finite tree",
 					ErrIllFormedShape, s.ID, e))
 			}

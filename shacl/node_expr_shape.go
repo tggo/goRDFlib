@@ -182,9 +182,15 @@ func parseAdHocShape(g *Graph, node Term, shapesMap map[string]*Shape) *Shape {
 	// sh:deactivated, sh:closed, sh:ignoredProperties, sh:values,
 	// sh:defaultValue and messages all apply to an inline shape too.
 	s := &Shape{ID: node, Severity: SHViolation}
+	// Which sh:property shapes parseShapeBasic creates here, as opposed to
+	// finds already in shapesMap. Only the created ones are filled in below:
+	// a shape from the map may be the one a CompiledShapes shares between
+	// goroutines, and a shape is never written during a run.
+	fresh := map[string]bool{}
+	markNewProperties(g, node, shapesMap, fresh)
 	parseShapeBasic(g, s, shapesMap)
 	s.Constraints = parseConstraints(g, s, shapesMap)
-	s.Properties = parseAdHocProperties(g, s, shapesMap)
+	s.Properties = parseAdHocProperties(g, s, shapesMap, fresh)
 	if len(s.Constraints) == 0 && len(s.Properties) == 0 && !s.Closed && !s.ClosedByTypes {
 		return nil
 	}
@@ -192,22 +198,40 @@ func parseAdHocShape(g *Graph, node Term, shapesMap map[string]*Shape) *Shape {
 	return s
 }
 
+// markNewProperties records in fresh the sh:property objects of node that are
+// not in shapesMap yet, so they are the ones parseShapeBasic is about to
+// create. It must run before parseShapeBasic.
+func markNewProperties(g *Graph, node Term, shapesMap map[string]*Shape, fresh map[string]bool) {
+	for _, pn := range g.Objects(node, IRI(SH+"property")) {
+		key := pn.String()
+		if _, ok := shapesMap[key]; !ok {
+			fresh[key] = true
+		}
+	}
+}
+
 // parseAdHocProperties completes the sh:property shapes of an inline shape.
-// parseShapeBasic created each one in shapesMap if it was not there; a property
-// shape that is already parsed (it has a path or constraints) is used as it is,
-// never replaced by a second parse, so what the shapes graph says about it
-// (severity, deactivated, annotations) is kept.
-func parseAdHocProperties(g *Graph, s *Shape, shapesMap map[string]*Shape) []*Shape {
+// parseShapeBasic created the ones in fresh in shapesMap; those are filled in
+// here, each once (a visited set ends `_:a sh:property _:b . _:b sh:property
+// _:a`). A property shape that was already in shapesMap is used as it is,
+// never parsed a second time or written to, so what the shapes graph says
+// about it (severity, deactivated, annotations) is kept and a shared shape
+// stays read-only.
+func parseAdHocProperties(g *Graph, s *Shape, shapesMap map[string]*Shape, fresh map[string]bool) []*Shape {
 	work := append([]*Shape(nil), s.Properties...)
+	visited := map[string]bool{s.ID.String(): true}
 	for len(work) > 0 {
 		ps := work[0]
 		work = work[1:]
-		if ps.Path == nil && ps.Constraints == nil {
-			// Created by parseShapeBasic just now: fill it in.
-			parseShapeBasic(g, ps, shapesMap)
-			ps.Constraints = parseConstraints(g, ps, shapesMap)
-			work = append(work, ps.Properties...)
+		key := ps.ID.String()
+		if visited[key] || !fresh[key] {
+			continue
 		}
+		visited[key] = true
+		markNewProperties(g, ps.ID, shapesMap, fresh)
+		parseShapeBasic(g, ps, shapesMap)
+		ps.Constraints = parseConstraints(g, ps, shapesMap)
+		work = append(work, ps.Properties...)
 	}
 	var result []*Shape
 	for _, ps := range s.Properties {

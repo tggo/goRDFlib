@@ -65,6 +65,23 @@ func parsePath(g *Graph, node Term) *PropertyPath {
 // IRIs end the walk: a reference through an IRI is resolved at evaluation
 // time and bounded there (maxCustomDepth, the recursion guard).
 func blankCycle(g *Graph, node Term) bool {
+	return cycleThrough(g, node, func(n Term) bool { return n.IsBlank() })
+}
+
+// exprCycle is blankCycle for a node expression: an IRI that heads an RDF
+// list (it has rdf:first) is expanded too, because parseNodeExprAt parses it
+// as a list, so `ex:a rdf:first ex:a` is as unbounded as a blank cycle.
+// Other IRIs are constants and end the walk.
+func exprCycle(g *Graph, node Term) bool {
+	first := IRI(RDFFirst)
+	return cycleThrough(g, node, func(n Term) bool {
+		return n.IsBlank() || (n.IsIRI() && g.Has(&n, &first, nil))
+	})
+}
+
+// cycleThrough reports whether node reaches itself by objects for which
+// follow is true.
+func cycleThrough(g *Graph, node Term, follow func(Term) bool) bool {
 	const (
 		onStack = 1
 		done    = 2
@@ -72,7 +89,7 @@ func blankCycle(g *Graph, node Term) bool {
 	state := map[string]int{}
 	var visit func(n Term) bool
 	visit = func(n Term) bool {
-		if !n.IsBlank() {
+		if !follow(n) {
 			return false
 		}
 		k := n.String()
