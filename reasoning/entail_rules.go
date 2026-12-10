@@ -43,6 +43,7 @@ func (s Semantics) String() string {
 func (m *model) saturate(ctx context.Context, sem Semantics) error {
 	if sem >= RDFEntailment {
 		m.addRDFAxioms()
+		m.addDatatypeAxioms()
 	}
 	if sem >= RDFSEntailment {
 		m.addRDFSAxioms()
@@ -280,6 +281,34 @@ func (m *model) typeLiterals(sem Semantics) {
 			m.add(id, v.typ, v.literal)
 		}
 	}
+}
+
+// addDatatypeAxioms is rdfD1a (RDF 1.2 Semantics §8.1.1, "Patterns of RDF
+// entailment"): for any graph S and ddd in D with a non-empty value space,
+// S RDF entails, recognizing D, "_:nnn rdf:type ddd .". It follows from the
+// last semantic condition of a D-interpretation (every member of the value
+// space is in the extension of ddd). The witness is a fresh blank node per
+// datatype, never one shared node: two datatypes with disjoint value spaces
+// have no common member, and a shared witness would make them clash.
+func (m *model) addDatatypeAxioms() {
+	iris := make([]string, 0, len(m.recognized))
+	for iri, spec := range m.recognized {
+		if spec.nonEmpty() {
+			iris = append(iris, iri)
+		}
+	}
+	sort.Strings(iris)
+	for _, iri := range iris {
+		w := m.intern("\x00rdfD1a "+iri, node{kind: nodeBNode})
+		m.add(w, m.voc.typ, m.internIRI(iri))
+	}
+}
+
+// nonEmpty reports whether the value space holds at least one value. Every
+// supported datatype does; the bounds check keeps the axiom honest should an
+// empty range ever be added.
+func (s *dtSpec) nonEmpty() bool {
+	return s.lo == nil || s.hi == nil || s.lo.Cmp(s.hi) <= 0
 }
 
 // holds reports whether val lies in this datatype's value space.
