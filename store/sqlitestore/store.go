@@ -89,11 +89,15 @@ func New(opts ...Option) (*SQLiteStore, error) {
 
 		CREATE TABLE IF NOT EXISTS namespaces (
 			prefix    TEXT PRIMARY KEY,
-			namespace TEXT NOT NULL UNIQUE
+			namespace TEXT NOT NULL
 		);
 	`); err != nil {
 		db.Close()
 		return nil, fmt.Errorf("sqlitestore: schema: %w", err)
+	}
+	if err := migrateNamespaces(context.Background(), db); err != nil {
+		db.Close()
+		return nil, err
 	}
 
 	s := &SQLiteStore{db: db}
@@ -459,13 +463,17 @@ func (s *SQLiteStore) Namespace(ctx context.Context, prefix string) (term.URIRef
 	return term.NewURIRefUnsafe(ns), true, nil
 }
 
-// Prefix returns the prefix for a namespace URI.
+// Prefix returns the prefix for a namespace URI. A namespace may carry
+// several prefixes; the most recently bound one is reported, like
+// MemoryStore. Bind uses INSERT OR REPLACE, which deletes and re-inserts the
+// row, so a rebound prefix gets a new, larger rowid and the order is the bind
+// order.
 func (s *SQLiteStore) Prefix(ctx context.Context, namespace term.URIRef) (string, bool, error) {
 	if err := ctx.Err(); err != nil {
 		return "", false, err
 	}
 	var prefix string
-	err := s.db.QueryRowContext(ctx, "SELECT prefix FROM namespaces WHERE namespace = ?", namespace.Value()).Scan(&prefix)
+	err := s.db.QueryRowContext(ctx, "SELECT prefix FROM namespaces WHERE namespace = ? ORDER BY rowid DESC LIMIT 1", namespace.Value()).Scan(&prefix)
 	if errors.Is(err, sql.ErrNoRows) {
 		return "", false, nil
 	}
