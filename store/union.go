@@ -160,11 +160,40 @@ func (u *UnionStore) Namespace(ctx context.Context, prefix string) (term.URIRef,
 }
 
 // Prefix looks the namespace up in the base, then in the over store.
+// A prefix the base binds to another namespace shadows the over store's
+// binding, so Prefix never names a prefix that Namespace resolves elsewhere.
+// When the over store's own answer is shadowed, another of its prefixes for
+// the namespace is used (the smallest, to be deterministic).
 func (u *UnionStore) Prefix(ctx context.Context, namespace term.URIRef) (string, bool, error) {
 	if p, ok, err := u.base.Prefix(ctx, namespace); err != nil || ok {
 		return p, ok, err
 	}
-	return u.over.Prefix(ctx, namespace)
+	p, ok, err := u.over.Prefix(ctx, namespace)
+	if err != nil || !ok {
+		return p, ok, err
+	}
+	shadowed := func(prefix string) (bool, error) {
+		ns, bound, err := u.base.Namespace(ctx, prefix)
+		return bound && ns.Value() != namespace.Value(), err
+	}
+	if sh, err := shadowed(p); err != nil || !sh {
+		return p, err == nil, err
+	}
+	best, found := "", false
+	for b, err := range u.over.Namespaces(ctx) {
+		if err != nil {
+			return "", false, err
+		}
+		if b.Namespace.Value() != namespace.Value() || (found && b.Prefix >= best) {
+			continue
+		}
+		if sh, err := shadowed(b.Prefix); err != nil {
+			return "", false, err
+		} else if !sh {
+			best, found = b.Prefix, true
+		}
+	}
+	return best, found, nil
 }
 
 // Namespaces yields the base's bindings, then the over store's whose prefix

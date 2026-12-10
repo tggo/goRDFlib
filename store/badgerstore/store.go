@@ -548,6 +548,29 @@ func (s *BadgerStore) Bind(ctx context.Context, prefix string, namespace term.UR
 		return err
 	}
 	err := s.db.Update(func(txn *badger.Txn) error {
+		// Rebinding drops the reverse entry the prefix had on its old
+		// namespace; another prefix still bound to it takes over (the
+		// first in key order: Badger does not record binding order).
+		if old, ok, err := getValue(txn, nsKey(prefix)); err != nil {
+			return err
+		} else if ok && old != namespace.Value() {
+			if cur, has, err := getValue(txn, nuKey(old)); err != nil {
+				return err
+			} else if has && cur == prefix {
+				heir, found, err := otherPrefixOf(txn, old, prefix)
+				if err != nil {
+					return err
+				}
+				if found {
+					err = txn.Set(nuKey(old), []byte(heir))
+				} else {
+					err = txn.Delete(nuKey(old))
+				}
+				if err != nil {
+					return err
+				}
+			}
+		}
 		if err := txn.Set(nsKey(prefix), []byte(namespace.Value())); err != nil {
 			return err
 		}
@@ -557,6 +580,42 @@ func (s *BadgerStore) Bind(ctx context.Context, prefix string, namespace term.UR
 		return fmt.Errorf("badgerstore: Bind: %w", err)
 	}
 	return nil
+}
+
+// otherPrefixOf returns a prefix other than except that is bound to ns.
+func otherPrefixOf(txn *badger.Txn, ns, except string) (string, bool, error) {
+	pfx := []byte{pfxNS, sep}
+	opts := badger.DefaultIteratorOptions
+	opts.Prefix = pfx
+	it := txn.NewIterator(opts)
+	defer it.Close()
+	for it.Seek(pfx); it.Valid(); it.Next() {
+		p := string(it.Item().Key()[2:])
+		if p == except {
+			continue
+		}
+		var v string
+		if err := it.Item().Value(func(b []byte) error { v = string(b); return nil }); err != nil {
+			return "", false, err
+		}
+		if v == ns {
+			return p, true, nil
+		}
+	}
+	return "", false, nil
+}
+
+// getValue reads key in txn; ok is false when it is absent.
+func getValue(txn *badger.Txn, key []byte) (val string, ok bool, err error) {
+	item, err := txn.Get(key)
+	if errors.Is(err, badger.ErrKeyNotFound) {
+		return "", false, nil
+	}
+	if err != nil {
+		return "", false, err
+	}
+	err = item.Value(func(v []byte) error { val = string(v); return nil })
+	return val, err == nil, err
 }
 
 // Namespace returns the namespace URI for a prefix.

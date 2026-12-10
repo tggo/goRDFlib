@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"slices"
+	"strconv"
 	"strings"
 
 	"github.com/tggo/goRDFlib/graph"
@@ -282,6 +283,12 @@ func (p *MulPath) pathString() string {
 	return "(" + p.Path.pathString() + ")" + mod
 }
 
+// pairKey joins two TermKeys so that no two pairs share a key. A blank node
+// label may contain any separator, so the first key is length-prefixed.
+func pairKey(a, b string) string {
+	return strconv.Itoa(len(a)) + ":" + a + b
+}
+
 func (p *MulPath) Eval(ctx context.Context, g *graph.Graph, subj term.Subject, obj term.Term) store.TermPairIterator {
 	return run(ctx, p, g, subj, obj)
 }
@@ -294,7 +301,7 @@ func (p *MulPath) eval(st *stopper, g *graph.Graph, subj, obj term.Term) func(yi
 			if st.stop() {
 				return false
 			}
-			k := term.TermKey(s) + "|" + term.TermKey(o)
+			k := pairKey(term.TermKey(s), term.TermKey(o))
 			if done[k] {
 				return true
 			}

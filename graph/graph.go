@@ -2,6 +2,7 @@ package graph
 
 import (
 	"context"
+	"strconv"
 
 	"github.com/tggo/goRDFlib/store"
 	"github.com/tggo/goRDFlib/term"
@@ -187,11 +188,17 @@ func (g *Graph) Objects(ctx context.Context, s term.Subject, p *term.URIRef) sto
 	return distinct(g.Triples(ctx, s, p, nil), func(t term.Triple) string { return term.TermKey(t.Object) }, objectOf)
 }
 
+// pairKey joins two TermKeys so that no two pairs share a key. A blank node
+// label may contain any separator, so the first key is length-prefixed.
+func pairKey(a, b string) string {
+	return strconv.Itoa(len(a)) + ":" + a + b
+}
+
 // SubjectPredicates yields unique (subject, predicate) pairs for a given object.
 // Ported from: rdflib.graph.Graph.subject_predicates
 func (g *Graph) SubjectPredicates(ctx context.Context, o term.Term) store.TermPairIterator {
 	return distinct(g.Triples(ctx, nil, nil, o),
-		func(t term.Triple) string { return term.TermKey(t.Subject) + "|" + term.TermKey(t.Predicate) },
+		func(t term.Triple) string { return pairKey(term.TermKey(t.Subject), term.TermKey(t.Predicate)) },
 		func(t term.Triple) store.TermPair { return store.TermPair{First: t.Subject, Second: t.Predicate} })
 }
 
@@ -199,7 +206,7 @@ func (g *Graph) SubjectPredicates(ctx context.Context, o term.Term) store.TermPa
 // Ported from: rdflib.graph.Graph.subject_objects
 func (g *Graph) SubjectObjects(ctx context.Context, p *term.URIRef) store.TermPairIterator {
 	return distinct(g.Triples(ctx, nil, p, nil),
-		func(t term.Triple) string { return term.TermKey(t.Subject) + "|" + term.TermKey(t.Object) },
+		func(t term.Triple) string { return pairKey(term.TermKey(t.Subject), term.TermKey(t.Object)) },
 		func(t term.Triple) store.TermPair { return store.TermPair{First: t.Subject, Second: t.Object} })
 }
 
@@ -207,7 +214,7 @@ func (g *Graph) SubjectObjects(ctx context.Context, p *term.URIRef) store.TermPa
 // Ported from: rdflib.graph.Graph.predicate_objects
 func (g *Graph) PredicateObjects(ctx context.Context, s term.Subject) store.TermPairIterator {
 	return distinct(g.Triples(ctx, s, nil, nil),
-		func(t term.Triple) string { return term.TermKey(t.Predicate) + "|" + term.TermKey(t.Object) },
+		func(t term.Triple) string { return pairKey(term.TermKey(t.Predicate), term.TermKey(t.Object)) },
 		func(t term.Triple) store.TermPair { return store.TermPair{First: t.Predicate, Second: t.Object} })
 }
 

@@ -63,7 +63,7 @@ type QuadStore struct {
 	named map[string]*quadGraph
 
 	nsPrefix map[string]term.URIRef
-	nsURI    map[string]string
+	nsURI    map[string][]string
 }
 
 // quadGraph is one graph of a QuadStore: the triples of all it holds.
@@ -80,7 +80,7 @@ func NewQuadStore() *QuadStore {
 		def:      &quadGraph{members: make(map[*term.Triple]struct{})},
 		named:    make(map[string]*quadGraph),
 		nsPrefix: make(map[string]term.URIRef),
-		nsURI:    make(map[string]string),
+		nsURI:    make(map[string][]string),
 	}
 }
 
@@ -402,8 +402,7 @@ func (q *QuadStore) Bind(ctx context.Context, prefix string, namespace term.URIR
 	}
 	q.mu.Lock()
 	defer q.mu.Unlock()
-	q.nsPrefix[prefix] = namespace
-	q.nsURI[namespace.Value()] = prefix
+	bindNamespace(q.nsPrefix, q.nsURI, prefix, namespace)
 	return nil
 }
 
@@ -425,7 +424,7 @@ func (q *QuadStore) Prefix(ctx context.Context, namespace term.URIRef) (string, 
 	}
 	q.mu.RLock()
 	defer q.mu.RUnlock()
-	p, ok := q.nsURI[namespace.Value()]
+	p, ok := currentPrefix(q.nsURI, namespace.Value())
 	return p, ok, nil
 }
 

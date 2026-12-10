@@ -285,3 +285,22 @@ func TestUnionStoreReachable(t *testing.T) {
 		}
 	})
 }
+
+// A prefix the base binds to another namespace shadows the over store's
+// binding: Prefix must not name a prefix that Namespace resolves elsewhere.
+func TestUnionPrefixHonoursShadowing(t *testing.T) {
+	ctx := t.Context()
+	oldNS := term.NewURIRefUnsafe("http://example.org/old/")
+	newNS := term.NewURIRefUnsafe("http://example.org/new/")
+	base, over := store.NewMemoryStore(), store.NewMemoryStore()
+	base.Bind(ctx, "ex", oldNS)
+	over.Bind(ctx, "ex", newNS)
+	u := store.NewUnion(base, over)
+
+	if ns, _, _ := u.Namespace(ctx, "ex"); ns.Value() != oldNS.Value() {
+		t.Fatalf("Namespace(ex) = %v, want the base's %v", ns, oldNS)
+	}
+	if p, ok, _ := u.Prefix(ctx, newNS); ok {
+		t.Errorf("Prefix(%v) = %q, but ex resolves to %v", newNS, p, oldNS)
+	}
+}

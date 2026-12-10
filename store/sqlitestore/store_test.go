@@ -3,6 +3,7 @@ package sqlitestore
 import (
 	"context"
 	"errors"
+	"os"
 	"strings"
 	"sync"
 	"testing"
@@ -1541,5 +1542,52 @@ func TestFullLifecycle(t *testing.T) {
 	s.Remove(t.Context(), term.TriplePattern{}, nil)
 	if got, _ := s.Len(t.Context(), nil); got != 0 {
 		t.Errorf("Len after Remove all = %d, want 0", got)
+	}
+}
+
+// Two in-memory stores are two databases: they used to share one
+// process-wide shared-cache database.
+func TestInMemoryStoresAreIndependent(t *testing.T) {
+	ctx := t.Context()
+	s1, s2 := newTestStore(t), newTestStore(t)
+	tr := term.Triple{Subject: alice, Predicate: knows, Object: bob}
+	if err := s1.Add(ctx, tr, nil); err != nil {
+		t.Fatal(err)
+	}
+	if n, err := s2.Len(ctx, nil); err != nil || n != 0 {
+		t.Fatalf("second store Len = %d, %v; want 0", n, err)
+	}
+	if err := s2.Remove(ctx, term.TriplePattern{}, nil); err != nil {
+		t.Fatal(err)
+	}
+	if n, err := s1.Len(ctx, nil); err != nil || n != 1 {
+		t.Fatalf("first store Len = %d, %v after the second was emptied; want 1", n, err)
+	}
+}
+
+// A path is a path, not a URI: ?, # and % must reach the file name intact.
+func TestWithFileKeepsURISpecialCharacters(t *testing.T) {
+	for _, name := range []string{"my#db.sqlite", "my?db.sqlite", "my%20db.sqlite", "50%.sqlite"} {
+		t.Run(name, func(t *testing.T) {
+			dir := t.TempDir()
+			path := dir + "/" + name
+			s, err := New(WithFile(path))
+			if err != nil {
+				t.Fatal(err)
+			}
+			if err := s.Add(t.Context(), term.Triple{Subject: alice, Predicate: knows, Object: bob}, nil); err != nil {
+				t.Fatal(err)
+			}
+			s.Close()
+			if _, err := os.Stat(path); err != nil {
+				t.Fatalf("database file %q not created: %v", name, err)
+			}
+			entries, _ := os.ReadDir(dir)
+			for _, e := range entries {
+				if !strings.HasPrefix(e.Name(), name) {
+					t.Errorf("stray file %q next to %q", e.Name(), name)
+				}
+			}
+		})
 	}
 }

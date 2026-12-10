@@ -41,7 +41,7 @@ func testQueryable(t *testing.T, cfg Config) {
 			{"no match", pattern(Dave, nil, nil)},
 		}
 		for _, p := range pats {
-			want := count(s.Triples(t.Context(), p.pat, nil))
+			want := count(t, s.Triples(t.Context(), p.pat, nil))
 			if got, _ := q.Count(t.Context(), p.pat, nil); got != want {
 				t.Errorf("%s: Count = %d, Triples yielded %d", p.name, got, want)
 			}
@@ -57,7 +57,7 @@ func testQueryable(t *testing.T, cfg Config) {
 			pattern(Dave, nil, nil),
 		}
 		for _, p := range pats {
-			want := count(s.Triples(t.Context(), p, nil)) > 0
+			want := count(t, s.Triples(t.Context(), p, nil)) > 0
 			if got, _ := q.Exists(t.Context(), p, nil); got != want {
 				t.Errorf("Exists = %v, want %v", got, want)
 			}
@@ -77,7 +77,7 @@ func testQueryable(t *testing.T, cfg Config) {
 
 	cfg.run(t, "TriplesWithLimit windows the result", func(t *testing.T) {
 		s, q := seed(t)
-		all := collect(s.Triples(t.Context(), pattern(nil, nil, nil), nil))
+		all := collect(t, s.Triples(t.Context(), pattern(nil, nil, nil), nil))
 		inAll := map[string]bool{}
 		for _, tr := range all {
 			inAll[tr] = true
@@ -101,7 +101,7 @@ func testQueryable(t *testing.T, cfg Config) {
 			if tc.limit > 0 && want > tc.limit {
 				want = tc.limit
 			}
-			page := collect(q.TriplesWithLimit(t.Context(), pattern(nil, nil, nil), nil, tc.limit, tc.offset))
+			page := collect(t, q.TriplesWithLimit(t.Context(), pattern(nil, nil, nil), nil, tc.limit, tc.offset))
 			if len(page) != want {
 				t.Errorf("limit %d offset %d: got %d triples, want %d (store holds %d)",
 					tc.limit, tc.offset, len(page), want, len(all))
@@ -117,18 +117,18 @@ func testQueryable(t *testing.T, cfg Config) {
 
 	cfg.run(t, "TriplesWithLimit with no limit returns everything after the offset", func(t *testing.T) {
 		s, q := seed(t)
-		all := count(s.Triples(t.Context(), pattern(nil, nil, nil), nil))
-		if got := count(q.TriplesWithLimit(t.Context(), pattern(nil, nil, nil), nil, 0, 0)); got != all {
+		all := count(t, s.Triples(t.Context(), pattern(nil, nil, nil), nil))
+		if got := count(t, q.TriplesWithLimit(t.Context(), pattern(nil, nil, nil), nil, 0, 0)); got != all {
 			t.Errorf("limit 0 returned %d triples, want all %d", got, all)
 		}
-		if got := count(q.TriplesWithLimit(t.Context(), pattern(nil, nil, nil), nil, -1, 2)); got != all-2 {
+		if got := count(t, q.TriplesWithLimit(t.Context(), pattern(nil, nil, nil), nil, -1, 2)); got != all-2 {
 			t.Errorf("limit -1 offset 2 returned %d triples, want %d", got, all-2)
 		}
 	})
 
 	cfg.run(t, "TriplesWithLimit honours the pattern", func(t *testing.T) {
 		_, q := seed(t)
-		got := count(q.TriplesWithLimit(t.Context(), pattern(nil, pred(Name), nil), nil, 4, 0))
+		got := count(t, q.TriplesWithLimit(t.Context(), pattern(nil, pred(Name), nil), nil, 4, 0))
 		if got != 4 {
 			t.Errorf("got %d triples, want 4", got)
 		}
@@ -136,7 +136,7 @@ func testQueryable(t *testing.T, cfg Config) {
 
 	cfg.run(t, "TriplesWithLimit past the end is empty", func(t *testing.T) {
 		_, q := seed(t)
-		if got := count(q.TriplesWithLimit(t.Context(), pattern(nil, nil, nil), nil, 5, 1000)); got != 0 {
+		if got := count(t, q.TriplesWithLimit(t.Context(), pattern(nil, nil, nil), nil, 5, 1000)); got != 0 {
 			t.Errorf("got %d triples past the end, want 0", got)
 		}
 	})
@@ -200,7 +200,7 @@ func testSnapshot(t *testing.T, cfg Config) {
 			pattern(Dave, nil, nil),
 		} {
 			for _, ctx := range []term.Term{nil, Graph1} {
-				if got, want := count(snap.Triples(t.Context(), p, ctx)), count(s.Triples(t.Context(), p, ctx)); got != want {
+				if got, want := count(t, snap.Triples(t.Context(), p, ctx)), count(t, s.Triples(t.Context(), p, ctx)); got != want {
 					t.Errorf("pattern %v in %v: snapshot has %d, store has %d", p, ctx, got, want)
 				}
 			}
@@ -237,10 +237,10 @@ func testSnapshot(t *testing.T, cfg Config) {
 		defer release()
 		s.Add(t.Context(), triple(Carol, Knows, Dave), nil)
 		s.Remove(t.Context(), pattern(Alice, pred(Name), nil), nil)
-		if count(snap.Triples(t.Context(), pattern(Carol, nil, nil), nil)) != 0 {
+		if count(t, snap.Triples(t.Context(), pattern(Carol, nil, nil), nil)) != 0 {
 			t.Error("a triple added after the snapshot is visible in it")
 		}
-		if count(snap.Triples(t.Context(), pattern(Alice, pred(Name), nil), nil)) != 1 {
+		if count(t, snap.Triples(t.Context(), pattern(Alice, pred(Name), nil), nil)) != 1 {
 			t.Error("a triple removed after the snapshot is gone from it")
 		}
 	})
@@ -262,7 +262,7 @@ func testSnapshot(t *testing.T, cfg Config) {
 		_, release := readSnapshot(t, s)
 		release()
 		release()
-		if count(s.Triples(t.Context(), pattern(nil, nil, nil), nil)) != 2 {
+		if count(t, s.Triples(t.Context(), pattern(nil, nil, nil), nil)) != 2 {
 			t.Error("the store is not readable after a snapshot was released")
 		}
 	})
@@ -314,7 +314,7 @@ func testCardinality(t *testing.T, cfg Config) {
 		t.Helper()
 		c := s.(store.CardinalityStore)
 		for _, sh := range shapes() {
-			want := count(s.Triples(t.Context(), sh.pat, nil))
+			want := count(t, s.Triples(t.Context(), sh.pat, nil))
 			got, err := c.Cardinality(t.Context(), sh.pat, nil)
 			if p := cardinalityProblem(got, err, want); p != "" {
 				t.Errorf("%s: %s", sh.name, p)
@@ -371,7 +371,7 @@ func testCardinality(t *testing.T, cfg Config) {
 			t.Helper()
 			for _, ctx := range []term.Term{nil, Graph1, Graph2, Graph3} {
 				for _, sh := range shapes() {
-					want := count(s.Triples(t.Context(), sh.pat, ctx))
+					want := count(t, s.Triples(t.Context(), sh.pat, ctx))
 					got, err := c.Cardinality(t.Context(), sh.pat, ctx)
 					if p := cardinalityProblem(got, err, want); p != "" {
 						t.Errorf("%s, context %v, %s: %s", what, ctx, sh.name, p)

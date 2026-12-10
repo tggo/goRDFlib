@@ -30,7 +30,7 @@ type MemoryStore struct {
 
 	// Namespace bindings
 	nsPrefix map[string]term.URIRef // prefix → namespace
-	nsURI    map[string]string      // namespace → prefix
+	nsURI    map[string][]string    // namespace → prefixes, in binding order
 }
 
 // namedGraph is a named graph's name together with its triples.
@@ -46,7 +46,7 @@ func NewMemoryStore() *MemoryStore {
 		def:      newTripleIndex(),
 		named:    make(map[string]*namedGraph),
 		nsPrefix: make(map[string]term.URIRef),
-		nsURI:    make(map[string]string),
+		nsURI:    make(map[string][]string),
 	}
 }
 
@@ -226,9 +226,48 @@ func (m *MemoryStore) Bind(ctx context.Context, prefix string, namespace term.UR
 	}
 	m.mu.Lock()
 	defer m.mu.Unlock()
-	m.nsPrefix[prefix] = namespace
-	m.nsURI[namespace.Value()] = prefix
+	bindNamespace(m.nsPrefix, m.nsURI, prefix, namespace)
 	return nil
+}
+
+// bindNamespace binds prefix to namespace. Several prefixes may name one
+// namespace; byURI lists them in binding order and the last is the one Prefix
+// reports. Rebinding a prefix first drops it from its old namespace's list,
+// so no reverse entry outlives the binding it described (rdflib
+// Memory.bind), and the old namespace falls back to the prefix bound to it
+// most recently among those still bound.
+func bindNamespace(byPrefix map[string]term.URIRef, byURI map[string][]string, prefix string, namespace term.URIRef) {
+	if old, ok := byPrefix[prefix]; ok {
+		unlistPrefix(byURI, old.Value(), prefix)
+	}
+	ns := namespace.Value()
+	unlistPrefix(byURI, ns, prefix) // moves it to the end
+	byURI[ns] = append(byURI[ns], prefix)
+	byPrefix[prefix] = namespace
+}
+
+func unlistPrefix(byURI map[string][]string, ns, prefix string) {
+	list := byURI[ns]
+	for i, p := range list {
+		if p == prefix {
+			list = append(list[:i:i], list[i+1:]...)
+			break
+		}
+	}
+	if len(list) == 0 {
+		delete(byURI, ns)
+	} else {
+		byURI[ns] = list
+	}
+}
+
+// currentPrefix is the prefix Prefix reports for ns.
+func currentPrefix(byURI map[string][]string, ns string) (string, bool) {
+	list := byURI[ns]
+	if len(list) == 0 {
+		return "", false
+	}
+	return list[len(list)-1], true
 }
 
 // Namespace returns the namespace URI for a prefix.
@@ -251,7 +290,7 @@ func (m *MemoryStore) Prefix(ctx context.Context, namespace term.URIRef) (string
 	}
 	m.mu.RLock()
 	defer m.mu.RUnlock()
-	p, ok := m.nsURI[namespace.Value()]
+	p, ok := currentPrefix(m.nsURI, namespace.Value())
 	return p, ok, nil
 }
 

@@ -2,8 +2,10 @@ package graph
 
 import (
 	"context"
+	"reflect"
 	"sync"
 
+	"github.com/tggo/goRDFlib/store"
 	"github.com/tggo/goRDFlib/term"
 )
 
@@ -53,8 +55,9 @@ func (ds *Dataset) AddGraph(g *Graph) {
 	ds.graphs[term.TermKey(g.identifier)] = g
 }
 
-// RemoveGraph removes a named graph and its triples from the dataset. The
-// graph stays registered when removing its triples fails.
+// RemoveGraph removes a named graph and its triples from the dataset, also
+// when the graph was written with Add and never registered. The graph stays
+// registered when removing its triples fails.
 // Ported from: rdflib.graph.Dataset.remove_graph
 func (ds *Dataset) RemoveGraph(ctx context.Context, id term.Term) error {
 	if id == nil {
@@ -66,13 +69,29 @@ func (ds *Dataset) RemoveGraph(ctx context.Context, id term.Term) error {
 	}
 	ds.mu.Lock()
 	defer ds.mu.Unlock()
+	// The triples go whether or not the graph was registered: Add with a
+	// graph name writes to the store without registering anything.
+	if err := ds.store.Remove(ctx, term.TriplePattern{}, id); err != nil {
+		return err
+	}
+	// A graph registered with AddGraph may live in another store; its
+	// triples are the graph's, so they go too.
 	if g, ok := ds.graphs[k]; ok {
-		if err := ds.store.Remove(ctx, term.TriplePattern{}, g.identifier); err != nil {
-			return err
+		if g.store != nil && !sameStore(g.store, ds.store) {
+			if err := g.store.Remove(ctx, term.TriplePattern{}, g.identifier); err != nil {
+				return err
+			}
 		}
 		delete(ds.graphs, k)
 	}
 	return nil
+}
+
+// sameStore reports whether a and b are one store, without panicking on a
+// store type that cannot be compared.
+func sameStore(a, b store.Store) bool {
+	ta := reflect.TypeOf(a)
+	return ta == reflect.TypeOf(b) && ta.Comparable() && a == b
 }
 
 // Graphs returns all named graphs in the dataset.

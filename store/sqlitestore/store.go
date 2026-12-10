@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"strings"
 
+	"github.com/google/uuid"
 	_ "modernc.org/sqlite" // pure Go SQLite driver
 
 	"github.com/tggo/goRDFlib/store"
@@ -50,8 +51,11 @@ func New(opts ...Option) (*SQLiteStore, error) {
 
 	dsn := o.dsn
 	if o.inMemory {
-		// Use shared cache so all connections see the same in-memory database.
-		dsn = "file::memory:?mode=memory&cache=shared"
+		// Shared cache lets every connection of this store see one in-memory
+		// database; the unique name keeps it from being shared with every
+		// other in-memory store of the process ("file::memory:" is one
+		// process-wide database).
+		dsn = "file:" + uuid.NewString() + "?mode=memory&cache=shared"
 	}
 	if dsn == "" {
 		return nil, fmt.Errorf("sqlitestore: no database path or in-memory flag")
@@ -574,11 +578,16 @@ func (s *SQLiteStore) Exists(ctx context.Context, pattern term.TriplePattern, gr
 // failed immediately with SQLITE_BUSY (once silently, before Store could
 // report a write error). Attaching the pragmas here makes them apply to every connection the pool
 // opens, which is what makes the documented "safe for concurrent use" true.
+// pathEscaper protects the characters a file: URI gives a meaning.
+var pathEscaper = strings.NewReplacer("%", "%25", "?", "%3F", "#", "%23")
+
 func dsnWithPragmas(dsn string) string {
 	const pragmas = "_pragma=busy_timeout(10000)&_pragma=journal_mode(WAL)&_pragma=synchronous(NORMAL)"
 
 	if !strings.HasPrefix(dsn, "file:") {
-		dsn = "file:" + dsn
+		// A plain path is not a URI: "?" and "#" would end it and "%" would
+		// be decoded, so WithFile("my#db.sqlite") opened the file "my".
+		dsn = "file:" + pathEscaper.Replace(dsn)
 	}
 	if strings.Contains(dsn, "?") {
 		return dsn + "&" + pragmas

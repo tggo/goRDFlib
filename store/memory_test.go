@@ -212,3 +212,42 @@ func TestMemoryStoreKeysTransientLiterals(t *testing.T) {
 		}
 	}
 }
+
+// BenchmarkMemoryStoreFirstOfMany takes the first triple of a 100k-triple
+// match, the shape of a LIMIT 1 over a big predicate.
+func BenchmarkMemoryStoreFirstOfMany(b *testing.B) {
+	s := NewMemoryStore()
+	p := term.NewURIRefUnsafe("http://example.org/p")
+	for i := range 100_000 {
+		s.Add(b.Context(), term.Triple{Subject: term.NewURIRefUnsafe(fmt.Sprintf("http://example.org/s%d", i)), Predicate: p, Object: term.NewURIRefUnsafe("http://example.org/o")}, nil)
+	}
+	pat := term.TriplePattern{Predicate: &p}
+	b.ReportAllocs()
+	for b.Loop() {
+		for _, err := range s.Triples(b.Context(), pat, nil) {
+			if err != nil {
+				b.Fatal(err)
+			}
+			break
+		}
+	}
+}
+
+// BenchmarkMemoryStoreParallelLookup is a bound lookup from every CPU at
+// once: it measures what the read lock costs when it is contended.
+func BenchmarkMemoryStoreParallelLookup(b *testing.B) {
+	s := NewMemoryStore()
+	p := term.NewURIRefUnsafe("http://example.org/p")
+	for i := range 10_000 {
+		s.Add(b.Context(), term.Triple{Subject: term.NewURIRefUnsafe(fmt.Sprintf("http://example.org/s%d", i)), Predicate: p, Object: term.NewURIRefUnsafe("http://example.org/o")}, nil)
+	}
+	sub := term.NewURIRefUnsafe("http://example.org/s77")
+	pat := term.TriplePattern{Subject: sub, Predicate: &p}
+	b.ReportAllocs()
+	b.RunParallel(func(pb *testing.PB) {
+		for pb.Next() {
+			for range s.Triples(b.Context(), pat, nil) {
+			}
+		}
+	})
+}

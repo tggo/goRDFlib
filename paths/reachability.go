@@ -109,6 +109,11 @@ func (p *MulPath) evalViaStore(st *stopper, g *graph.Graph, subj, obj term.Term,
 		return true // no triple starts at a literal
 	}
 
+	// A pushed-down Reachable is one step (WithStepLimit): without it a
+	// planner probe on a store with pushdown never ran out of steps.
+	if st.stop() {
+		return true
+	}
 	if st.reach == nil {
 		st.reach = &reachCache{}
 	}
@@ -125,7 +130,7 @@ func (p *MulPath) evalViaStore(st *stopper, g *graph.Graph, subj, obj term.Term,
 		// once, as the scan did.
 		ok, err := st.reach.reaches(st.ctx, g, rs, q, obj)
 		if err != nil {
-			return false // see below: fall back, nothing emitted
+			return st.fallbackOrFail(err) // nothing emitted either way
 		}
 		if ok {
 			emit(subj, obj)
@@ -135,8 +140,9 @@ func (p *MulPath) evalViaStore(st *stopper, g *graph.Graph, subj, obj term.Term,
 	reached, err := st.reach.reachable(st.ctx, g, rs, q)
 	if err != nil {
 		// Documented contract: an error means "compute this yourself", and no
-		// partial result has been emitted, so falling back is safe.
-		return false
+		// partial result has been emitted, so falling back is safe, except
+		// when the context ended: that ends the traversal.
+		return st.fallbackOrFail(err)
 	}
 
 	for _, n := range reached {
@@ -154,4 +160,15 @@ func (p *MulPath) evalViaStore(st *stopper, g *graph.Graph, subj, obj term.Term,
 		}
 	}
 	return true
+}
+
+// fallbackOrFail decides what a failed Reachable means. A context error ends
+// the traversal (recorded on the stopper; evalViaStore reports it handled);
+// any other error tells the caller to compute the answer itself.
+func (s *stopper) fallbackOrFail(err error) (handled bool) {
+	if isContextErr(err) || s.ctx.Err() != nil {
+		s.fail(err)
+		return true
+	}
+	return false
 }

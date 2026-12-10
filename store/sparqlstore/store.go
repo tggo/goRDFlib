@@ -30,6 +30,12 @@ type SPARQLStore struct {
 	updateURL string
 	client    *http.Client
 
+	// Set by options, resolved into client once all of them have run, so
+	// the result does not depend on their order.
+	custom     *http.Client
+	timeout    time.Duration
+	hasTimeout bool
+
 	// ns is the local namespace cache (there is no standard SPARQL way to
 	// query prefixes).
 	ns *namespaces
@@ -42,7 +48,23 @@ var ErrNoUpdateEndpoint = errors.New("sparqlstore: no update endpoint configured
 type namespaces struct {
 	mu     sync.RWMutex
 	prefix map[string]term.URIRef // prefix → namespace
-	uri    map[string]string      // namespace → prefix
+	uri    map[string][]string    // namespace → prefixes, in binding order
+}
+
+// unlist removes prefix from ns's prefix list. Caller holds the write lock.
+func (n *namespaces) unlist(ns, prefix string) {
+	list := n.uri[ns]
+	for i, p := range list {
+		if p == prefix {
+			list = append(list[:i:i], list[i+1:]...)
+			break
+		}
+	}
+	if len(list) == 0 {
+		delete(n.uri, ns)
+	} else {
+		n.uri[ns] = list
+	}
 }
 
 // Option configures a SPARQLStore.
@@ -54,14 +76,17 @@ func WithUpdate(url string) Option {
 	return func(s *SPARQLStore) { s.updateURL = url }
 }
 
-// WithHTTPClient sets a custom HTTP client.
+// WithHTTPClient sets a custom HTTP client. A nil client keeps the default.
+// The client is never modified: with WithTimeout the store uses a copy.
 func WithHTTPClient(c *http.Client) Option {
-	return func(s *SPARQLStore) { s.client = c }
+	return func(s *SPARQLStore) { s.custom = c }
 }
 
-// WithTimeout sets the HTTP client timeout.
+// WithTimeout sets the HTTP client timeout, whatever the order of the options
+// and whether or not WithHTTPClient is given (the caller's client is copied,
+// not changed).
 func WithTimeout(d time.Duration) Option {
-	return func(s *SPARQLStore) { s.client.Timeout = d }
+	return func(s *SPARQLStore) { s.timeout, s.hasTimeout = d, true }
 }
 
 // New creates a SPARQLStore that queries the given endpoint URL.
@@ -71,11 +96,21 @@ func New(queryURL string, opts ...Option) *SPARQLStore {
 		client:   &http.Client{Timeout: 30 * time.Second},
 		ns: &namespaces{
 			prefix: make(map[string]term.URIRef),
-			uri:    make(map[string]string),
+			uri:    make(map[string][]string),
 		},
 	}
 	for _, o := range opts {
 		o(s)
+	}
+	switch {
+	case s.custom != nil && s.hasTimeout:
+		c := *s.custom
+		c.Timeout = s.timeout
+		s.client = &c
+	case s.custom != nil:
+		s.client = s.custom
+	case s.hasTimeout:
+		s.client.Timeout = s.timeout
 	}
 	return s
 }
@@ -290,8 +325,14 @@ func (s *SPARQLStore) Bind(ctx context.Context, prefix string, namespace term.UR
 	}
 	s.ns.mu.Lock()
 	defer s.ns.mu.Unlock()
+	// Several prefixes may name one namespace; the last bound is the one
+	// Prefix reports. Rebinding a prefix drops it from its old namespace.
+	if old, ok := s.ns.prefix[prefix]; ok {
+		s.ns.unlist(old.Value(), prefix)
+	}
+	s.ns.unlist(namespace.Value(), prefix)
+	s.ns.uri[namespace.Value()] = append(s.ns.uri[namespace.Value()], prefix)
 	s.ns.prefix[prefix] = namespace
-	s.ns.uri[namespace.Value()] = prefix
 	return nil
 }
 
@@ -313,8 +354,11 @@ func (s *SPARQLStore) Prefix(ctx context.Context, namespace term.URIRef) (string
 	}
 	s.ns.mu.RLock()
 	defer s.ns.mu.RUnlock()
-	p, ok := s.ns.uri[namespace.Value()]
-	return p, ok, nil
+	list := s.ns.uri[namespace.Value()]
+	if len(list) == 0 {
+		return "", false, nil
+	}
+	return list[len(list)-1], true, nil
 }
 
 // Namespaces returns an iterator over all namespace bindings.

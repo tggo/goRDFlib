@@ -184,22 +184,34 @@ func pred(p term.URIRef) *term.URIRef { return &p }
 // collect materializes an iterator into a sorted list of N3 forms, which makes
 // both comparison and failure messages independent of a backend's iteration
 // order.
-func collect(it store.TripleIterator) []string {
+// collect drains it into sorted N3 lines. An error the iterator yields fails
+// the test: a swallowed one made a failing backend look like an empty answer.
+func collect(t testing.TB, it store.TripleIterator) []string {
+	t.Helper()
 	var out []string
-	it(func(t term.Triple, _ error) bool {
-		out = append(out, fmt.Sprintf("%s %s %s", t.Subject.N3(), t.Predicate.N3(), t.Object.N3()))
-		return true
-	})
+	for tr, err := range it {
+		if err != nil {
+			t.Errorf("iterator failed: %v", err)
+			break
+		}
+		out = append(out, fmt.Sprintf("%s %s %s", tr.Subject.N3(), tr.Predicate.N3(), tr.Object.N3()))
+	}
 	sort.Strings(out)
 	return out
 }
 
-func count(it store.TripleIterator) int {
+// count drains it and returns the number of triples; an error the iterator
+// yields fails the test.
+func count(t testing.TB, it store.TripleIterator) int {
+	t.Helper()
 	n := 0
-	it(func(term.Triple, error) bool {
+	for _, err := range it {
+		if err != nil {
+			t.Errorf("iterator failed: %v", err)
+			break
+		}
 		n++
-		return true
-	})
+	}
 	return n
 }
 
@@ -216,7 +228,7 @@ func wantLen(t *testing.T, s store.Store, ctx term.Term, want int, what string) 
 
 func wantTriples(t *testing.T, s store.Store, pat term.TriplePattern, ctx term.Term, want int, what string) {
 	t.Helper()
-	if got := count(s.Triples(t.Context(), pat, ctx)); got != want {
+	if got := count(t, s.Triples(t.Context(), pat, ctx)); got != want {
 		t.Errorf("%s: %d triples, want %d", what, got, want)
 	}
 }
@@ -372,7 +384,7 @@ func testSet(t *testing.T, cfg Config) {
 		s.Set(t.Context(), triple(Alice, Name, lit("Alicia")), nil)
 		wantLen(t, s, nil, 1, "after Set")
 
-		got := collect(s.Triples(t.Context(), pattern(Alice, pred(Name), nil), nil))
+		got := collect(t, s.Triples(t.Context(), pattern(Alice, pred(Name), nil), nil))
 		want := []string{`<http://example.org/Alice> <http://example.org/name> "Alicia"`}
 		if len(got) != 1 || got[0] != want[0] {
 			t.Errorf("got %v, want %v", got, want)
@@ -413,7 +425,7 @@ func testSet(t *testing.T, cfg Config) {
 		wantLen(t, s, Graph1, 1, "graph1")
 		wantLen(t, s, nil, 1, "default graph")
 
-		got := collect(s.Triples(t.Context(), pattern(nil, nil, nil), nil))
+		got := collect(t, s.Triples(t.Context(), pattern(nil, nil, nil), nil))
 		if len(got) != 1 || got[0] != `<http://example.org/Alice> <http://example.org/name> "old"` {
 			t.Errorf("default graph was modified by a Set in graph1: %v", got)
 		}
@@ -474,7 +486,7 @@ func testTriples(t *testing.T, cfg Config) {
 	cfg.run(t, "is restartable", func(t *testing.T) {
 		s := seed(t)
 		it := s.Triples(t.Context(), pattern(nil, nil, nil), nil)
-		first, second := count(it), count(it)
+		first, second := count(t, it), count(t, it)
 		if first != second {
 			t.Errorf("second pass over the same iterator yielded %d, first yielded %d", second, first)
 		}
@@ -633,6 +645,53 @@ func testNamespaces(t *testing.T, cfg Config) {
 		got, ok, _ := s.Namespace(t.Context(), "ex")
 		if !ok || got.Value() != other.Value() {
 			t.Errorf("Namespace(ex) = %v, %v; want %v, true", got, ok, other)
+		}
+	})
+
+	cfg.run(t, "rebinding a prefix leaves no stale reverse entry", func(t *testing.T) {
+		s := cfg.New(t)
+		ctx := t.Context()
+		s.Bind(ctx, "ex", ex)
+		s.Bind(ctx, "ex", other)
+		if p, ok, _ := s.Prefix(ctx, ex); ok {
+			t.Errorf("Prefix(%v) = %q after its prefix moved to another namespace; want none", ex, p)
+		}
+		if p, ok, _ := s.Prefix(ctx, other); !ok || p != "ex" {
+			t.Errorf("Prefix(%v) = %q, %v; want \"ex\", true", other, p, ok)
+		}
+	})
+
+	cfg.run(t, "a namespace may carry several prefixes", func(t *testing.T) {
+		s := cfg.New(t)
+		ctx := t.Context()
+		s.Bind(ctx, "ex", ex)
+		s.Bind(ctx, "ex2", ex)
+		// The contract lets a backend that holds one prefix per namespace
+		// (SQLite: namespace UNIQUE) replace the first instead. Then the
+		// replaced prefix must be gone, not left pointing at ex.
+		if _, ok, _ := s.Namespace(ctx, "ex"); !ok {
+			if p, ok, _ := s.Prefix(ctx, ex); !ok || p != "ex2" {
+				t.Errorf("one prefix per namespace: Prefix(%v) = %q, %v; want \"ex2\", true", ex, p, ok)
+			}
+			return
+		}
+		for _, p := range []string{"ex", "ex2"} {
+			if ns, ok, _ := s.Namespace(ctx, p); !ok || ns.Value() != ex.Value() {
+				t.Errorf("Namespace(%s) = %v, %v; want %v, true", p, ns, ok, ex)
+			}
+		}
+		if p, ok, _ := s.Prefix(ctx, ex); !ok || (p != "ex" && p != "ex2") {
+			t.Errorf("Prefix(%v) = %q, %v; want one of the two", ex, p, ok)
+		}
+		// Moving one prefix away leaves the other as the namespace's prefix.
+		first, _, _ := s.Prefix(ctx, ex)
+		s.Bind(ctx, first, other)
+		want := "ex"
+		if first == "ex" {
+			want = "ex2"
+		}
+		if p, ok, _ := s.Prefix(ctx, ex); !ok || p != want {
+			t.Errorf("Prefix(%v) = %q, %v after %q moved; want %q, true", ex, p, ok, first, want)
 		}
 	})
 
@@ -805,11 +864,11 @@ func testTermRoundTrip(t *testing.T, cfg Config) {
 			// key to match the key computed from the original term.
 			p := tc.tr.Predicate
 			exact := pattern(tc.tr.Subject, &p, tc.tr.Object)
-			if count(s.Triples(t.Context(), exact, nil)) != 1 {
+			if count(t, s.Triples(t.Context(), exact, nil)) != 1 {
 				t.Fatalf("%s: exact lookup found nothing", tc.name)
 			}
 
-			got := collect(s.Triples(t.Context(), pattern(nil, nil, nil), nil))
+			got := collect(t, s.Triples(t.Context(), pattern(nil, nil, nil), nil))
 			want := fmt.Sprintf("%s %s %s", tc.tr.Subject.N3(), tc.tr.Predicate.N3(), tc.tr.Object.N3())
 			if len(got) != 1 || got[0] != want {
 				t.Errorf("%s: round-tripped as %v, want [%s]", tc.name, got, want)
@@ -885,7 +944,7 @@ func testConcurrency(t *testing.T, cfg Config) {
 		go func() {
 			defer wg.Done()
 			for i := 0; i < 200; i++ {
-				count(s.Triples(t.Context(), pattern(nil, pred(Name), nil), nil))
+				count(t, s.Triples(t.Context(), pattern(nil, pred(Name), nil), nil))
 				s.Len(t.Context(), nil)
 			}
 		}()

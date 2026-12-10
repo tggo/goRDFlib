@@ -105,17 +105,24 @@ func (g *Graph) DeSkolemize(ctx context.Context, authority string, opts ...Skole
 	}
 	prefix := skolemPrefix(authority, cfg.basepath)
 	nodes := make(map[string]term.BNode)
-	unmint := func(t term.Term) term.Term {
-		u, ok := t.(term.URIRef)
-		if !ok || !strings.HasPrefix(u.Value(), prefix) {
-			return t
+	var unmint func(t term.Term) term.Term
+	unmint = func(t term.Term) term.Term {
+		switch v := t.(type) {
+		case term.URIRef:
+			if !strings.HasPrefix(v.Value(), prefix) {
+				return t
+			}
+			b, ok := nodes[v.Value()]
+			if !ok {
+				b = term.NewBNode()
+				nodes[v.Value()] = b
+			}
+			return b
+		case term.TripleTerm:
+			// Skolemize reaches into triple terms, so its inverse must.
+			return term.NewTripleTerm(unmint(v.Subject()).(term.Subject), v.Predicate(), unmint(v.Object()))
 		}
-		b, ok := nodes[u.Value()]
-		if !ok {
-			b = term.NewBNode()
-			nodes[u.Value()] = b
-		}
-		return b
+		return t
 	}
 	triples, err := g.collect(ctx)
 	if err != nil {

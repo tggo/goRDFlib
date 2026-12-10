@@ -51,7 +51,7 @@ func graphIndexProblems(t *testing.T, s store.Store) []string {
 	for _, p := range pats {
 		var want []string
 		for _, g := range []term.Term{Graph1, Graph2, g3} {
-			if count(s.Triples(ctx, p, g)) > 0 {
+			if count(t, s.Triples(ctx, p, g)) > 0 {
 				want = append(want, term.TermKey(g))
 			}
 		}

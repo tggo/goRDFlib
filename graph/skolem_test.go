@@ -122,3 +122,41 @@ func TestDeSkolemizeRoundTrip(t *testing.T) {
 		testutil.AssertGraphEqual(t, g, back)
 	}
 }
+
+// Skolemize reaches into triple terms; DeSkolemize must undo it there too.
+func TestDeSkolemizeReachesIntoTripleTerms(t *testing.T) {
+	ctx := t.Context()
+	g := graph.NewGraph()
+	b := term.NewBNode()
+	p := term.NewURIRefUnsafe("http://example.org/p")
+	q := term.NewURIRefUnsafe("http://example.org/q")
+	tt := term.NewTripleTerm(b, p, b)
+	if err := g.Add(ctx, b, q, tt); err != nil {
+		t.Fatal(err)
+	}
+	sk, err := g.Skolemize(ctx, skolemAuthority)
+	if err != nil {
+		t.Fatal(err)
+	}
+	back, err := sk.DeSkolemize(ctx, skolemAuthority)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for tr, err := range back.Triples(ctx, nil, nil, nil) {
+		if err != nil {
+			t.Fatal(err)
+		}
+		inner, ok := tr.Object.(term.TripleTerm)
+		if !ok {
+			t.Fatalf("object = %v, want a triple term", tr.Object)
+		}
+		sb, ok := inner.Subject().(term.BNode)
+		if !ok {
+			t.Fatalf("triple term subject = %v, want a blank node", inner.Subject())
+		}
+		ob, ok := inner.Object().(term.BNode)
+		if !ok || ob.Value() != sb.Value() || sb.Value() != tr.Subject.(term.BNode).Value() {
+			t.Errorf("blank nodes not preserved as one node: %v %v %v", tr.Subject, sb, inner.Object())
+		}
+	}
+}

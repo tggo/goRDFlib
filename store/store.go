@@ -68,7 +68,12 @@ type Store interface {
 	// Contexts returns an iterator over all contexts, optionally filtered by a triple.
 	Contexts(ctx context.Context, triple *term.Triple) TermIterator
 
-	// Bind associates a prefix with a namespace URI.
+	// Bind associates a prefix with a namespace URI. Several prefixes may
+	// name one namespace; Prefix then reports one of them, the most recently
+	// bound among those still bound where the backend can say. Rebinding a
+	// prefix replaces its namespace and leaves no reverse entry for the old
+	// one (rdflib Memory.bind). A backend that cannot keep two prefixes for
+	// one namespace (SQLite's UNIQUE column) replaces the other prefix.
 	Bind(ctx context.Context, prefix string, namespace term.URIRef) error
 
 	// Namespace returns the namespace URI for a prefix.

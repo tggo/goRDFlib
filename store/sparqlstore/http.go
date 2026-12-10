@@ -64,6 +64,9 @@ func (s *SPARQLStore) execUpdate(ctx context.Context, update string) error {
 		msg, _ := io.ReadAll(io.LimitReader(resp.Body, 1<<20)) // 1 MB max error message
 		return fmt.Errorf("sparqlstore: update returned %d: %s", resp.StatusCode, string(msg))
 	}
+	// Read what is left (bounded) so the connection can be reused; closing an
+	// unread body of any size drops it.
+	io.Copy(io.Discard, io.LimitReader(resp.Body, 1<<20))
 	return nil
 }
 
