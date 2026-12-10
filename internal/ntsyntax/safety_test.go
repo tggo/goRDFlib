@@ -10,7 +10,7 @@ import (
 
 func TestValidBNodeLabel(t *testing.T) {
 	good := []string{"a", "b1", "0", "_x", "a.b", "a-b", "é"}
-	bad := []string{"", "a b", "a.", "-a", ".a", "a\nb", "bad\n<http://evil/s> <http://evil/p> <http://evil/o> .\n_:x", "a<b", "a\"b"}
+	bad := []string{"", "a b", "a.", "-a", ".a", "a\nb", "bad\n<http://evil/s> <http://evil/p> <http://evil/o> .\n_:x", "a<b", "a\"b", "a\xffb", "\xff", "a\xc3", "a\xed\xa0\x80b"}
 	for _, l := range good {
 		if !ValidBNodeLabel(l) {
 			t.Errorf("%q rejected", l)

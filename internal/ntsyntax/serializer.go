@@ -84,6 +84,11 @@ func ValidBNodeLabel(label string) bool {
 	if label == "" || label[len(label)-1] == '.' {
 		return false
 	}
+	// Ranging over a string turns every invalid byte into U+FFFD, which
+	// isPNCharsBase accepts: "a\xffb" would pass and be written raw.
+	if !utf8.ValidString(label) {
+		return false
+	}
 	for i, r := range label {
 		switch {
 		case i == 0:
