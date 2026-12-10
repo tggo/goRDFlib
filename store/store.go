@@ -151,6 +151,17 @@ type SnapshotStore interface {
 	ReadSnapshot(ctx context.Context) (snapshot Store, release func(), err error)
 }
 
+// GraphIndexStore is an optional interface for stores that index triples
+// across graphs (QuadStore). GraphsWith returns the TermKeys of the named
+// graphs holding a triple that matches pattern; the default graph is never
+// in the set. A store that would have to visit more than limit matches to
+// answer returns ok false and no set, and the caller looks graphs up one by
+// one instead. The SPARQL engine uses it to skip, for GRAPH ?g, the graphs
+// a required triple pattern has no match in.
+type GraphIndexStore interface {
+	GraphsWith(ctx context.Context, pattern term.TriplePattern, limit int) (graphs map[string]struct{}, ok bool, err error)
+}
+
 // CardinalityStore is an optional interface for stores that can report how
 // many triples match a pattern without visiting the matches, typically from
 // index sizes. The SPARQL engine uses it to plan join order; a store without

@@ -422,4 +422,31 @@ func (q *QuadStore) Namespaces(ctx context.Context) NamespaceIterator {
 	}
 }
 
-var _ QueryableStore = (*QuadStore)(nil)
+// GraphsWith returns the TermKeys of the named graphs holding a triple that
+// matches pattern, from the index over all graphs, or ok false when more
+// than limit triples match (GraphIndexStore).
+func (q *QuadStore) GraphsWith(ctx context.Context, pattern term.TriplePattern, limit int) (map[string]struct{}, bool, error) {
+	if err := ctx.Err(); err != nil {
+		return nil, false, err
+	}
+	q.mu.RLock()
+	defer q.mu.RUnlock()
+	if q.all.cardinality(pattern) > limit {
+		return nil, false, nil
+	}
+	graphs := make(map[string]struct{})
+	q.all.eachRef(pattern, func(tp *term.Triple) bool {
+		for _, g := range q.held[tp] {
+			if g != q.def {
+				graphs[term.TermKey(g.name)] = struct{}{}
+			}
+		}
+		return true
+	})
+	return graphs, true, nil
+}
+
+var (
+	_ QueryableStore  = (*QuadStore)(nil)
+	_ GraphIndexStore = (*QuadStore)(nil)
+)

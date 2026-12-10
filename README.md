@@ -68,6 +68,7 @@ suite.
 | Store | Package | Backend | Plugin name | Persistence |
 |---|---|---|---|---|
 | MemoryStore | `store/` | in-memory maps | *(default)* | no |
+| QuadStore | `store/` | in-memory, one index across graphs | — | no |
 | BadgerStore | `store/badgerstore/` | Badger v4 LSM-tree KV | `"badger"` | yes |
 | SQLiteStore | `store/sqlitestore/` | modernc.org/sqlite (pure Go) | `"sqlite"` | yes |
 | SPARQLStore | `store/sparqlstore/` | HTTP SPARQL 1.1 Protocol | `"sparql"` | remote |
@@ -81,6 +82,30 @@ Writing your own is supported and does not require a fork — see
 - Thread-safe triple store with RWMutex
 - Three-way indexing (SPO, POS, OSP) for efficient pattern matching
 - Namespace binding storage
+
+### Many named graphs read as their union: QuadStore
+
+A setup with one named graph per source, queried with the default graph as
+their union, used to need a second copy of every triple. `store.QuadStore`
+keeps one SPO/POS/OSP index over every graph, each triple once, and per graph
+the set of triples it holds. The context `store.UnionGraph` reads it as the
+union of all graphs:
+
+```go
+qs := store.NewQuadStore()
+// ... add triples to named graphs, e.g. through
+// graph.NewGraph(graph.WithStore(qs), graph.WithIdentifier(name))
+union := graph.NewGraph(graph.WithStore(qs), graph.WithIdentifier(store.UnionGraph))
+pq.NamedGraphs = named // graphs over qs, by name
+res, err := sparql.EvalQuery(union, pq, nil)
+```
+
+A lookup in one graph costs at most that graph's size, so it suits many small
+graphs; for a few large graphs MemoryStore is faster. `GRAPH ?g` asks the
+index which graphs hold a match (`store.GraphIndexStore`) instead of looking
+graph by graph. On 15,200 graphs of 52 triples (`BenchmarkUnionGraph`): live
+heap 506 MB (MemoryStore graphs plus a copied union) -> 349 MB; union lookups
+as fast as on the copy; `GRAPH ?g` with a bound triple 2.5 ms -> 0.66 ms.
 
 ### Persistent Badger Store
 

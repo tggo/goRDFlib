@@ -99,6 +99,10 @@ func testDoneContext(t *testing.T, cfg Config) {
 			_, err := c.Cardinality(done, term.TriplePattern{}, nil)
 			isDone(t, "Cardinality", err)
 		}
+		if gi, ok := s.(store.GraphIndexStore); ok {
+			_, _, err := gi.GraphsWith(done, term.TriplePattern{}, 1<<30)
+			isDone(t, "GraphsWith", err)
+		}
 		if r, ok := s.(store.ReachabilityStore); ok {
 			_, err := r.Reachable(done, store.ReachabilityQuery{Start: t1.Subject})
 			isDone(t, "Reachable", err)

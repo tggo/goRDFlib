@@ -11,8 +11,9 @@ package sparql
 // GRAPH pattern's required triples are missing from (graphProbe), and joining a
 // GRAPH ?g side evaluated once when substituting rows would cost more
 // (graphJoin), string function results without a cached key
-// (newStringLiteral), BGP rows built in a reused map (borrowedRow), and built-in arguments
-// on a stack (argSlots). Tests turn them off
+// (newStringLiteral), BGP rows built in a reused map (borrowedRow), built-in arguments
+// on a stack (argSlots), and asking a store which graphs hold a match
+// (graphProbe.indexFor). Tests turn them off
 // to compare an optimised evaluation with the plain one
 // (TestOptimisationsDoNotChangeAnswers); nothing else writes them, so they are
 // read without synchronisation and must only be changed by a test that runs
@@ -36,7 +37,18 @@ var (
 	// offArgSlots allocates every built-in call's argument slice
 	// (arg_slots.go).
 	offArgSlots bool
+	// offGraphIndex makes graphProbe look graphs up one by one instead of
+	// asking a store.GraphIndexStore which graphs hold a match.
+	offGraphIndex bool
 )
+
+// graphIndexHook, when set, is called for every probe pattern a
+// store.GraphIndexStore answered (graphProbe.indexFor).
+var graphIndexHook func()
+
+// graphIndexDeclinedHook is called for every probe pattern the store's
+// index declined (too many matches), so a test can prove both happen.
+var graphIndexDeclinedHook func()
 
 // argSlotsHook, when set, is called for every built-in call whose
 // arguments go into the evaluation's argument stack (argSlots).

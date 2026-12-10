@@ -997,7 +997,7 @@ func evalGraphPattern(ec *evalCtx, g *rdflibgo.Graph, gp *GraphPattern, prefixes
 	if isVar {
 		// GRAPH ?g { ... } — iterate over all named graphs
 		varName := graphName[1:]
-		probe := newGraphProbe(ec, gp.Pattern, nil, prefixes)
+		probe := newGraphProbe(ec, gp.Pattern, nil, prefixes, len(namedGraphs))
 		var results []map[string]rdflibgo.Term
 		for name, namedG := range namedGraphs {
 			if ec.poll() {

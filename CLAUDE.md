@@ -100,6 +100,28 @@ The `store.Store` interface (13 methods) has four in-repo implementations plus o
   127.0.0.1). Run it locally before a release; the suite now prints the
   container's state and log when mongod does not come up.
 
+### store.QuadStore and UnionGraph (issue #97)
+- One `tripleIndex` (`all`) over every triple of every graph, each once;
+  per graph a set of pointers into it (`members`), per triple the graphs
+  holding it (`held`). The pointer **is** the triple's identity.
+  `tripleIndex.eachRef` is a copy of `each` yielding pointers (a wrapping
+  closure would cost MemoryStore 25%): keep their switches alike.
+- `store.UnionGraph` (`<urn:x-rdflib:union>`) reads `all`: default + named,
+  each triple once. Writes to it are `ErrReadOnly`. To any other store it is
+  an ordinary graph name.
+- A graph lookup takes the cheaper of its members or `all`'s matches
+  filtered by membership, so at most the graph's size. That is why it is not
+  a `CardinalityStore` (the contract forbids cost growing with matches).
+- `store.GraphIndexStore.GraphsWith` answers which named graphs hold a match,
+  or declines past `limit`. `graphProbe.indexFor` (sparql) intersects the
+  answered patterns and still looks the declined ones up per graph; a probe
+  may only ever skip too little, never too much. Toggle `offGraphIndex`.
+  Guards: `TestQuadStoreAgreesWithMemoryStore` (every pattern, graph,
+  GraphsWith vs MemoryStore), `TestUnionGraphAnswersAsACopy`,
+  `TestGraphIndexKeepsEveryAnswer` (declined patterns included),
+  storetest section `GraphIndex`.
+- `BenchmarkUnionGraph` (sparql): 15,200 graphs x 52, heap 506 -> 349 MB.
+
 ### store.Store context conventions (were undocumented, now pinned)
 - **nil context means the default graph, not "all graphs".** The interface doc
   used to say `nil = all` for `Len` and "removes from all contexts" for

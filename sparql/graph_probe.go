@@ -5,6 +5,7 @@ import (
 
 	rdflibgo "github.com/tggo/goRDFlib"
 	"github.com/tggo/goRDFlib/store"
+	"github.com/tggo/goRDFlib/term"
 )
 
 // graphProbe tells which named graphs a GRAPH pattern cannot match in,
@@ -20,16 +21,33 @@ type graphProbe struct {
 	// never is set when a required triple pattern matches no triple in any
 	// graph, such as one whose subject is bound to a literal.
 	never bool
+	// limit is what a store index may visit per pattern (graphIndex).
+	limit int
+	// index is the graphIndex for the store of the graphs probed last.
+	index *graphIndex
 }
+
+// graphIndex is what a store.GraphIndexStore answered for a probe: the
+// graphs holding a match of every pattern it answered (held), and the
+// patterns it declined (rest), which are still looked up per graph.
+type graphIndex struct {
+	store store.Store
+	held  map[string]struct{} // nil: the store answered no pattern
+	rest  []rdflibgo.TriplePattern
+}
+
+// graphIndexPerGraph is how many matches per named graph a store index may
+// visit to answer a probe pattern; past that a lookup per graph is cheaper.
+const graphIndexPerGraph = 8
 
 // newGraphProbe returns the probe for the pattern inside a GRAPH, with the
 // values of bindings filled in, or nil when it has no required triple pattern
 // with a constant or bound term to look up.
-func newGraphProbe(ec *evalCtx, p Pattern, bindings map[string]rdflibgo.Term, prefixes map[string]string) *graphProbe {
+func newGraphProbe(ec *evalCtx, p Pattern, bindings map[string]rdflibgo.Term, prefixes map[string]string, graphs int) *graphProbe {
 	if offGraphProbe {
 		return nil
 	}
-	var gp graphProbe
+	gp := graphProbe{limit: graphIndexPerGraph * graphs}
 	for _, tp := range requiredTriples(ec, p, nil) {
 		// A path may match without a triple (p* from a node to itself), and
 		// a triple term with variables is matched by matchTripleTermPattern,
@@ -96,8 +114,20 @@ func (gp *graphProbe) excludes(ec *evalCtx, g *rdflibgo.Graph) bool {
 	if gp.never {
 		return skipGraph()
 	}
+	patterns := gp.patterns
+	if idx := gp.indexFor(ec, g.Store()); idx != nil {
+		if ec != nil && ec.err != nil {
+			return true // the store failed: the query fails with it
+		}
+		if idx.held != nil {
+			if _, ok := idx.held[term.TermKey(g.Identifier())]; !ok {
+				return skipGraph()
+			}
+		}
+		patterns = idx.rest
+	}
 	cs, counts := g.Store().(store.CardinalityStore)
-	for _, pat := range gp.patterns {
+	for _, pat := range patterns {
 		var found bool
 		if counts {
 			n, err := cs.Cardinality(ec.context(), pat, g.Identifier())
@@ -132,6 +162,50 @@ func (gp *graphProbe) excludes(ec *evalCtx, g *rdflibgo.Graph) bool {
 		}
 	}
 	return false
+}
+
+// indexFor returns the probe's graphIndex for st, asking st once, or nil
+// when st is no GraphIndexStore (or offGraphIndex is set). A store error
+// fails the query (ec.fail) and returns an empty index.
+func (gp *graphProbe) indexFor(ec *evalCtx, st store.Store) *graphIndex {
+	gi, ok := st.(store.GraphIndexStore)
+	if !ok || offGraphIndex {
+		return nil
+	}
+	if gp.index != nil && gp.index.store == st {
+		return gp.index
+	}
+	idx := &graphIndex{store: st}
+	for _, pat := range gp.patterns {
+		held, answered, err := gi.GraphsWith(ec.context(), pat, gp.limit)
+		if err != nil {
+			ec.fail(err)
+			// Never skip on a partial answer: look every pattern up.
+			idx.held, idx.rest = nil, gp.patterns
+			break
+		}
+		if !answered {
+			if graphIndexDeclinedHook != nil {
+				graphIndexDeclinedHook()
+			}
+			idx.rest = append(idx.rest, pat)
+			continue
+		}
+		if graphIndexHook != nil {
+			graphIndexHook()
+		}
+		if idx.held == nil {
+			idx.held = held
+			continue
+		}
+		for k := range idx.held {
+			if _, ok := held[k]; !ok {
+				delete(idx.held, k)
+			}
+		}
+	}
+	gp.index = idx
+	return idx
 }
 
 // graphLookupSteps is what one graph probe lookup on a store without

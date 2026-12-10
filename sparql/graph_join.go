@@ -76,7 +76,7 @@ func (gj *graphJoin) joinOnce(j *joinSide) bool {
 // failure that matters is met again by the evaluation itself).
 func estimateGraphSolutions(ec *evalCtx, gp *GraphPattern, prefixes map[string]string, namedGraphs map[string]*rdflibgo.Graph) int {
 	var patterns []rdflibgo.TriplePattern
-	if probe := newGraphProbe(ec, gp.Pattern, nil, prefixes); probe != nil {
+	if probe := newGraphProbe(ec, gp.Pattern, nil, prefixes, len(namedGraphs)); probe != nil {
 		if probe.never {
 			return 0
 		}

@@ -115,6 +115,11 @@ func Run(t *testing.T, cfg Config) {
 	} else {
 		t.Log("backend does not implement store.CardinalityStore; section skipped")
 	}
+	if _, ok := probe.(store.GraphIndexStore); ok {
+		cfg.run(t, "GraphIndex", func(t *testing.T) { testGraphIndex(t, cfg) })
+	} else {
+		t.Log("backend does not implement store.GraphIndexStore; section skipped")
+	}
 	if _, ok := probe.(store.ReachabilityStore); ok {
 		cfg.run(t, "Reachability", func(t *testing.T) { testReachability(t, cfg) })
 	} else {

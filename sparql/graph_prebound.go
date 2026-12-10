@@ -60,7 +60,7 @@ func evalGraphPatternPreBound(ec *evalCtx, gp *GraphPattern, pre map[string]rdfl
 	// It also only pays when the pattern mentions the variable: otherwise
 	// merging it into pre per graph costs more than it restricts.
 	substitute := !offGraphPreBound && (rowBinds || (expressionFree(gp.Pattern) && mentionsVar(gp.Pattern, varName)))
-	probe := newGraphProbe(ec, gp.Pattern, pre, prefixes)
+	probe := newGraphProbe(ec, gp.Pattern, pre, prefixes, len(graphs))
 	var results []map[string]rdflibgo.Term
 	for name, namedG := range graphs {
 		if ec.poll() {

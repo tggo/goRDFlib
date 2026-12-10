@@ -99,6 +99,19 @@ func TestQuadStoreAgreesWithMemoryStore(t *testing.T) {
 				}
 			}
 		}
+		p := randomPattern(r, term.Triple{Subject: subj[r.IntN(len(subj))], Predicate: pred[r.IntN(len(pred))], Object: obj[r.IntN(len(obj))]})
+		got, ok, err := q.GraphsWith(ctx, p, 1<<20)
+		if err != nil || !ok {
+			t.Fatal(ok, err)
+		}
+		if g, w := sortedKeys(got), graphsWithMatch(t, m, p); fmt.Sprint(g) != fmt.Sprint(w) {
+			t.Fatalf("step %d: GraphsWith(%v) %v, want %v", step, p, g, w)
+		}
+		if n, _ := q.Count(ctx, p, store.UnionGraph); n > 0 {
+			if _, ok, _ := q.GraphsWith(ctx, p, n-1); ok {
+				t.Fatalf("step %d: GraphsWith answered over %d matches with limit %d", step, n, n-1)
+			}
+		}
 		if got, want := contextsOf(t, q.Contexts(ctx, nil)), contextsOf(t, m.Contexts(ctx, nil)); fmt.Sprint(got) != fmt.Sprint(want) {
 			t.Fatalf("step %d: Contexts %v, want %v", step, got, want)
 		}
@@ -169,6 +182,32 @@ func contextsOf(t *testing.T, it store.TermIterator) []string {
 			t.Fatal(err)
 		}
 		out = append(out, term.TermKey(c))
+	}
+	sort.Strings(out)
+	return out
+}
+
+// graphsWithMatch is the TermKeys of the MemoryStore's named graphs with a
+// triple matching p.
+func graphsWithMatch(t *testing.T, m *store.MemoryStore, p term.TriplePattern) []string {
+	ctx := context.Background()
+	out := []string{}
+	for c, err := range m.Contexts(ctx, nil) {
+		if err != nil {
+			t.Fatal(err)
+		}
+		if ok, _ := m.Exists(ctx, p, c); ok {
+			out = append(out, term.TermKey(c))
+		}
+	}
+	sort.Strings(out)
+	return out
+}
+
+func sortedKeys(set map[string]struct{}) []string {
+	out := []string{}
+	for k := range set {
+		out = append(out, k)
 	}
 	sort.Strings(out)
 	return out
