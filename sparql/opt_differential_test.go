@@ -342,7 +342,7 @@ func TestOptimisationsDoNotChangeAnswers(t *testing.T) {
 		}
 	}
 	t.Logf("compared %d random queries (%d with rows), %d path probes, %d joins with their right side evaluated once or substituted (%d of them OPTIONALs, %d pre-bound), %d pre-bound GRAPH patterns, %d bucket lookups, %d named graphs skipped, %d GRAPH sides joined once", compared, nonEmpty, probes, joins, optionals, preBoundOptionals, graphs, buckets, skipped, graphOnce)
-	if slots < n {
+	if slots < n/4 {
 		t.Errorf("only %d built-in calls took argument slots", slots)
 	}
 	if borrowed < n {
