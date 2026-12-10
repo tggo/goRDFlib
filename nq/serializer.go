@@ -31,6 +31,9 @@ func Serialize(ctx context.Context, g *rdflibgo.Graph, w io.Writer, opts ...Opti
 	// BLANK_NODE_LABEL).
 	var graphSuffix string
 	if id := g.Identifier(); !store.IsDefaultGraph(id) {
+		if err := ntsyntax.CheckGraphName(id); err != nil {
+			return err
+		}
 		term, err := ntsyntax.Term(id)
 		if err != nil {
 			return err
